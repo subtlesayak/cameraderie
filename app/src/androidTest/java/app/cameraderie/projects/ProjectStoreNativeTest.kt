@@ -113,6 +113,8 @@ class ProjectStoreNativeTest {
 
     @Test fun growsVersionTwoProjectsWithoutChangingShootAssignments() = verifyUpgrade(2)
 
+    @Test fun growsVersionThreeProjectsWithSelectedTakesAndBackupReceipts() = verifyUpgrade(3)
+
     private fun verifyUpgrade(version: Int) {
         val context = NativeChecks.instance.targetContext
         val db = "projects-v$version-test-${UUID.randomUUID()}.db"
@@ -128,7 +130,7 @@ class ProjectStoreNativeTest {
                     PRIMARY KEY(project_id, import_id), UNIQUE(project_id, sha256))""")
                 legacy.execSQL("INSERT INTO projects VALUES ('existing', 'Earlier project', 'Saved notes', 1)")
                 legacy.execSQL("INSERT INTO project_media VALUES ('existing', 'saved', ?, 'ridge.jpg')", arrayOf("a".repeat(64)))
-                if (version == 2) {
+                if (version >= 2) {
                     legacy.execSQL("""CREATE TABLE project_shoots (
                         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                         id TEXT NOT NULL, name TEXT NOT NULL, notes TEXT NOT NULL, position INTEGER NOT NULL,
@@ -142,15 +144,23 @@ class ProjectStoreNativeTest {
                     legacy.execSQL("INSERT INTO project_shoots VALUES ('existing', 'day-two', 'Day 2', 'Windy', 0)")
                     legacy.execSQL("INSERT INTO shoot_media VALUES ('existing', 'saved', 'day-two')")
                 }
+                if (version == 3) {
+                    legacy.execSQL("ALTER TABLE project_media ADD COLUMN selected_take INTEGER NOT NULL DEFAULT 0")
+                    legacy.execSQL("UPDATE project_media SET selected_take=1")
+                }
                 legacy.version = version
             }
             ProjectStore(context, db).use { upgraded ->
                 assertEquals(Project("existing", "Earlier project", "Saved notes", 1), upgraded.project("existing"))
-                val previousShoot = "day-two".takeIf { version == 2 }
+                val previousShoot = "day-two".takeIf { version >= 2 }
                 assertEquals(listOfNotNull(previousShoot?.let { ProjectShoot(it, "Day 2", "Windy", 1) }),
                     upgraded.shoots("existing"))
-                val original = ProjectMedia("saved", "a".repeat(64), "ridge.jpg", shootId = previousShoot)
+                val original = ProjectMedia("saved", "a".repeat(64), "ridge.jpg", shootId = previousShoot,
+                    selectedTake = version == 3)
                 assertEquals(listOf(original), upgraded.media("existing"))
+                val backup = BackupReceipt("Cameraderie-Backup.zip", 2, 100, "c".repeat(64))
+                upgraded.recordBackup(listOf(original), backup)
+                assertEquals(backup, upgraded.lastBackup(original.importId, original.sha256))
                 val shoot = upgraded.createShoot("existing", "Day 1", "")
                 upgraded.setSelectedTake("existing", "saved", true)
                 upgraded.moveMedia("existing", "saved", shoot)

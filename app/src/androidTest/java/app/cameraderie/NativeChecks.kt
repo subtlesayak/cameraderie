@@ -38,6 +38,7 @@ class NativeChecks:Instrumentation() {
             app.cameraderie.gallery.media.GalleryQueueNotificationTest::class.java,
             app.cameraderie.gallery.media.history.ImportHistoryMigrationTest::class.java,
             app.cameraderie.projects.ProjectStoreNativeTest::class.java,
+            app.cameraderie.projects.ProjectBackupNativeTest::class.java,
             app.cameraderie.gallery.media.edit.Main10LutNativeTest::class.java,
             app.cameraderie.gallery.media.edit.ResolvePackageNativeTest::class.java,
             app.cameraderie.telemetry.GpxTrackTest::class.java)

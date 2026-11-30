@@ -337,6 +337,8 @@ open class ImportedImagesActivity:CameraderieActivity() {
             value.note?.let { ui.add(body,ui.text(it,UiKit.Type.small,secondary=true),2) }
         }
         dateRow(ImportedMediaLabels.DateDetail("Saved to",ImportedMediaLabels.destination(entry)))
+        val backup = ui.text("", UiKit.Type.small, secondary = true).apply { visibility = View.GONE }
+        ui.add(body, backup, 8)
         entry.draft.companionFor?.let { dateRow(ImportedMediaLabels.DateDetail("Camera companion for",it)) }
         entry.draft.videoSource?.let { dateRow(ImportedMediaLabels.DateDetail("Original video",it)) }
         fun position(ms:Long):String {
@@ -365,6 +367,21 @@ open class ImportedImagesActivity:CameraderieActivity() {
         detail=dialog;var request:Closeable?=null
         dialog.setOnDismissListener { request?.close();if(detail===dialog)detail=null }
         SonyScreenWindows.showMedia(dialog,this)
+        entry.receipt?.sha256?.let { hash ->
+            worker.execute {
+                val saved = runCatching {
+                    ProjectStore(applicationContext).use { it.lastBackup(entry.draft.id, hash) }
+                }.getOrNull()
+                if (saved != null) main.post {
+                    if (detail === dialog) {
+                        val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                            .format(java.util.Date(saved.verifiedAt))
+                        backup.text = "Last verified backup · $date"
+                        backup.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
         val open=dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);val share=dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
         open.isEnabled=false;share.isEnabled=false
         open.setOnClickListener { prepareAction(listOf(entry),false) };share.setOnClickListener { prepareAction(listOf(entry),true) }

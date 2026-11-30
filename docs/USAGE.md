@@ -42,6 +42,14 @@ Choose **Filter media** from the menu in Library, Projects, or a shoot. Combine 
 
 The [Himalayan Diaries example](WORKFLOW.md#himalayan-diaries) shows how to organize media from several cameras in one project.
 
+### Back up a project or shoot
+
+Open the project or shoot menu, choose **Back up project** or **Back up shoot**, and select a writable folder. The backup includes the verified files assigned to that scope along with the project notes, shoot names and order, and selected takes. A file can be part of the backup regardless of which media filters are active.
+
+Cameraderie checks each source against its Library receipt and reads the saved ZIP back before showing **Backup verified**. Library details record the date of the last successful backup for that file. An interrupted backup may leave a file ending in `.partial`.
+
+Unzip the archive to recover the files. The `manifest.json` lists their names, paths, SHA-256 hashes, and shoot assignments. The archive contains assigned Library files. Saved editor cuts, private proxy and telemetry attachments, and exports that haven’t been added to the project are stored separately.
+
 ## Edit a video
 
 Open a verified original from **Library** and tap **Edit video**. Set the crop directly in the preview and drag the two trim handles to choose the range. Use **Find LUT** to choose a `.cube` file and **Video format** to select the encoder. The app shows Main 10 availability for the device and source. **Export MP4** publishes a separate file. When a compatible checkpoint is available, **Resume export** continues it. You can start a fresh export if the checkpoint fails verification.

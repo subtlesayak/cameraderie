@@ -15,6 +15,12 @@ internal data class Project(val id: String, val name: String, val notes: String,
 
 internal data class ProjectShoot(val id: String, val name: String, val notes: String, val mediaCount: Int)
 
+internal data class ProjectBackupSnapshot(
+    val project: Project, val shoots: List<ProjectShoot>, val shootId: String?, val media: List<ProjectMedia>,
+)
+
+internal data class BackupReceipt(val name: String, val verifiedAt: Long, val bytes: Long, val sha256: String)
+
 internal data class LibraryShoot(
     val id: String,
     val label: String,
@@ -41,7 +47,7 @@ internal data class ProjectMedia(
 
 /** A project references completed receipts. The Library keeps ownership of the media bytes. */
 internal class ProjectStore(context: Context, name: String = "projects.db") : Closeable {
-    private val helper = object : SQLiteOpenHelper(context.applicationContext, name, null, 3) {
+    private val helper = object : SQLiteOpenHelper(context.applicationContext, name, null, 4) {
         override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
         override fun onCreate(db: SQLiteDatabase) {
@@ -55,12 +61,22 @@ internal class ProjectStore(context: Context, name: String = "projects.db") : Cl
                 PRIMARY KEY(project_id, import_id), UNIQUE(project_id, sha256)
             )""")
             createShoots(db)
+            createBackupReceipts(db)
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            check(oldVersion in 1..2 && newVersion == 3)
+            check(oldVersion in 1..3 && newVersion == 4)
             if (oldVersion == 1) createShoots(db)
-            db.execSQL("ALTER TABLE project_media ADD COLUMN selected_take INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion < 3) db.execSQL("ALTER TABLE project_media ADD COLUMN selected_take INTEGER NOT NULL DEFAULT 0")
+            createBackupReceipts(db)
+        }
+
+        private fun createBackupReceipts(db: SQLiteDatabase) {
+            db.execSQL("""CREATE TABLE project_backup_receipts (
+                import_id TEXT NOT NULL, source_sha256 TEXT NOT NULL, archive_name TEXT NOT NULL,
+                verified_at INTEGER NOT NULL, archive_bytes INTEGER NOT NULL, archive_sha256 TEXT NOT NULL,
+                PRIMARY KEY(import_id, source_sha256)
+            )""")
         }
 
         private fun createShoots(db: SQLiteDatabase) {
@@ -162,6 +178,47 @@ internal class ProjectStore(context: Context, name: String = "projects.db") : Cl
             WHERE m.project_id=? ORDER BY m.rowid""",
         arrayOf(id),
     ).use { readRows(it) { ProjectMedia(getString(0), getString(1), getString(2), getString(3), getInt(4) != 0) } }
+
+    fun backupSnapshot(projectId: String, shootId: String?): ProjectBackupSnapshot? {
+        val db = helper.writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            val project = project(projectId) ?: return null
+            val allShoots = shoots(projectId)
+            val scope = allShoots.filter { shootId == null || it.id == shootId }
+            if (shootId != null && scope.isEmpty()) return null
+            val snapshot = ProjectBackupSnapshot(project, scope, shootId,
+                media(projectId).filter { shootId == null || it.shootId == shootId })
+            db.setTransactionSuccessful()
+            return snapshot
+        } finally { db.endTransaction() }
+    }
+
+    fun recordBackup(media: List<ProjectMedia>, receipt: BackupReceipt) {
+        val db = helper.writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            for (item in media) {
+                db.execSQL("""INSERT INTO project_backup_receipts
+                    (import_id, source_sha256, archive_name, verified_at, archive_bytes, archive_sha256)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(import_id, source_sha256) DO UPDATE SET
+                    archive_name=excluded.archive_name, verified_at=excluded.verified_at,
+                    archive_bytes=excluded.archive_bytes, archive_sha256=excluded.archive_sha256
+                    WHERE excluded.verified_at >= project_backup_receipts.verified_at""",
+                    arrayOf<Any>(item.importId, item.sha256, receipt.name, receipt.verifiedAt, receipt.bytes, receipt.sha256))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun lastBackup(importId: String, sha256: String): BackupReceipt? = helper.readableDatabase.rawQuery(
+        """SELECT archive_name, verified_at, archive_bytes, archive_sha256 FROM project_backup_receipts
+            WHERE import_id=? AND source_sha256=?""", arrayOf(importId, sha256),
+    ).use { row ->
+        if (row.moveToFirst()) BackupReceipt(row.getString(0), row.getLong(1), row.getLong(2), row.getString(3))
+        else null
+    }
 
     fun libraryShoots(): List<LibraryShoot> = helper.readableDatabase.rawQuery(
         """SELECT s.id, p.name, s.name, m.import_id, m.sha256 FROM projects p
