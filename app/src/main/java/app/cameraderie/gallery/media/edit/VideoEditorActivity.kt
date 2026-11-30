@@ -73,6 +73,7 @@ class VideoEditorActivity : CameraderieActivity() {
     private var pendingLutFolder: Uri? = null
     private var pendingSliders: FloatArray? = null
     private var pendingResolveDestination: Uri? = null
+    private var pendingProxy: Uri? = null
     private var interruptedExport = false
     private var crop = CropSelection.FULL
     private var cropping = false
@@ -115,6 +116,7 @@ class VideoEditorActivity : CameraderieActivity() {
     private lateinit var ride: MaterialButton
     private lateinit var resolvePackage: MaterialButton
     private lateinit var saveProjectCut: MaterialButton
+    private lateinit var proxyButton: MaterialButton
 
     private data class LoadedVideo(
         val video: VerifiedVideo, val main10: Boolean, val checkpoints: VideoExportCheckpoints,
@@ -132,6 +134,13 @@ class VideoEditorActivity : CameraderieActivity() {
         }
     }
 
+    private val proxyPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pendingProxy = uri
+            attachPendingProxy()
+        }
+    }
+
     private val resolveDestination = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) {
             pendingResolveDestination = uri
@@ -142,6 +151,7 @@ class VideoEditorActivity : CameraderieActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingResolveDestination = savedInstanceState?.getString(RESOLVE_DESTINATION)?.let(Uri::parse)
+        pendingProxy = savedInstanceState?.getString(PENDING_PROXY)?.let(Uri::parse)
         pendingSliders = savedInstanceState?.getFloatArray(SLIDER_VALUES)
         val restoreProjectLut = savedInstanceState?.getBoolean(SAVED_PROJECT_LUT) == true
         pendingLut = savedInstanceState?.getString(LUT_URI)?.let(Uri::parse)
@@ -223,6 +233,7 @@ class VideoEditorActivity : CameraderieActivity() {
                         else if (restoredLut != null) loadLut(restoredLut)
                     }
                     saveResolvePackage()
+                    attachPendingProxy()
                 }, onFailure = { error ->
                     Log.w(TAG, "Original could not be opened", error)
                     setState(State.UNAVAILABLE, (error as? IOException)?.message ?: "Couldn’t open the verified original.")
@@ -235,6 +246,7 @@ class VideoEditorActivity : CameraderieActivity() {
         outState.putFloatArray(SLIDER_VALUES, if (original == null) pendingSliders else trimSlider.values.toFloatArray())
         outState.putFloatArray(CROP_BOX, crop.savedValues())
         outState.putString(RESOLVE_DESTINATION, pendingResolveDestination?.toString())
+        outState.putString(PENDING_PROXY, pendingProxy?.toString())
         outState.putBoolean(CROP_ACTIVE, cropping)
         outState.putString(OUTPUT_FORMAT, format.name)
         outState.putString(LUT_URI, (pendingLut ?: lutUri)?.toString())
@@ -333,6 +345,8 @@ class VideoEditorActivity : CameraderieActivity() {
         updateFormatLabel()
         resolvePackage = ui.action("Save Resolve package") { resolveDestination.launch("Cameraderie-Resolve.zip") }
         ui.add(options, resolvePackage, 12)
+        proxyButton = ui.action("Manage Resolve proxy") { manageProxy() }
+        ui.add(options, proxyButton, 8)
         saveProjectCut = ui.action("Save cut to project") { saveCut() }
         if (projectId != null) ui.add(options, saveProjectCut, 8)
 
@@ -529,6 +543,7 @@ class VideoEditorActivity : CameraderieActivity() {
         frame.isEnabled = ready
         ride.isEnabled = ready
         resolvePackage.isEnabled = ready
+        proxyButton.isEnabled = ready
         saveProjectCut.isEnabled = ready
         formatButton.isEnabled = ready
         preview.isEnabled = ready
@@ -650,6 +665,7 @@ class VideoEditorActivity : CameraderieActivity() {
                 } else {
                     setState(State.READY, if (loaded.isSuccess) "" else "Choose a valid 3D .cube LUT.")
                     saveResolvePackage()
+                    attachPendingProxy()
                 }
             }
         }
@@ -716,6 +732,59 @@ class VideoEditorActivity : CameraderieActivity() {
             }
             deliver { setState(State.READY, if (saved.isSuccess) "Cut saved to project."
                 else "Couldn’t save the cut. Check that the original is still in this project.") }
+        }
+    }
+
+    private fun proxyStore(video: VerifiedVideo) = VideoProxyStore(noBackupFilesDir,
+        ProxySource(video.entry.draft.id, checkNotNull(video.entry.receipt?.sha256)))
+
+    private fun manageProxy() {
+        val video = original ?: return
+        if (state != State.READY) return
+        setState(State.SAVING, "Checking the attached proxy…")
+        worker.execute {
+            val found = runCatching { proxyStore(video).read() }
+            deliver {
+                if (found.isFailure) {
+                    setState(State.READY, "Couldn’t read the proxy attachment.")
+                } else {
+                    setState(State.READY, "")
+                    val proxy = found.getOrNull()
+                    val builder = MaterialAlertDialogBuilder(this).setTitle("Resolve proxy")
+                        .setMessage(proxy?.let { "Attached · ${it.name}" }
+                            ?: "Choose a full-length proxy of this original with matching timecode.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton(if (proxy == null) "Choose file" else "Replace") { _, _ ->
+                            proxyPicker.launch(arrayOf("*/*"))
+                        }
+                    if (proxy != null) builder.setNeutralButton("Remove attachment") { _, _ -> removeProxy(video) }
+                    SonyScreenWindows.showMedia(builder.create(), this)
+                }
+            }
+        }
+    }
+
+    private fun attachPendingProxy() {
+        val uri = pendingProxy ?: return
+        val video = original ?: return
+        if (state != State.READY) return
+        pendingProxy = null
+        setState(State.SAVING, "Checking proxy timing and copying the file…")
+        worker.execute {
+            val attached = runCatching { ProxyMedia.attach(contentResolver, proxyStore(video), video, uri, cancelOnExit) }
+            deliver { setState(State.READY, attached.fold(
+                { "Proxy attached · ${it.name}" },
+                { (it as? IOException)?.message ?: "Couldn’t attach the selected proxy. Check the file and try again." },
+            )) }
+        }
+    }
+
+    private fun removeProxy(video: VerifiedVideo) {
+        setState(State.SAVING, "Removing the proxy attachment…")
+        worker.execute {
+            val removed = runCatching { proxyStore(video).remove() }
+            deliver { setState(State.READY, if (removed.isSuccess) "Proxy attachment removed."
+                else "Couldn’t remove the proxy attachment.") }
         }
     }
 
@@ -963,6 +1032,7 @@ class VideoEditorActivity : CameraderieActivity() {
         private const val OUTPUT_FORMAT = "output-format"
         private const val LUT_URI = "lut-uri"
         private const val RESOLVE_DESTINATION = "resolve-destination"
+        private const val PENDING_PROXY = "pending-proxy"
         private const val SAVED_PROJECT_LUT = "saved-project-lut"
         private const val LUT_FOLDER_URI = "lut-folder-uri"
         private const val EXPORT_ACTIVE = "export-active"

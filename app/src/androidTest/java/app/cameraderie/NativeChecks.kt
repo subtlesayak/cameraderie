@@ -39,6 +39,7 @@ class NativeChecks:Instrumentation() {
             app.cameraderie.gallery.media.history.ImportHistoryMigrationTest::class.java,
             app.cameraderie.projects.ProjectStoreNativeTest::class.java,
             app.cameraderie.gallery.media.edit.Main10LutNativeTest::class.java,
+            app.cameraderie.gallery.media.edit.ResolvePackageNativeTest::class.java,
             app.cameraderie.telemetry.GpxTrackTest::class.java)
         val report=Bundle().apply {
             putInt("tests",result.runCount);putInt("failures",result.failureCount)

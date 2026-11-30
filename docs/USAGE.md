@@ -49,6 +49,12 @@ Open a verified original from **Library** and tap **Edit video**. Set the crop d
 
 In GPStitch, use the exported GPX for a transparent overlay. A ride sample’s position on the cut is its timestamp minus the saved clip start, plus the saved ride offset, minus the trim start. Use the alignment JSON to check matching events in the video and track before placing the rendered overlay in Resolve. [GPStitch overlay workflow](https://github.com/Romancha/GPStitch#overlay-only-mode) · [Resolve timeline import guide](https://documents.blackmagicdesign.com/UserManuals/DaVinciResolveReferenceManual.pdf)
 
+### Attach a proxy
+
+Open the verified original in the editor and use **Manage Resolve proxy** to choose an MP4, MOV, or the matching DJI LRF. Choose a full-length proxy with the original’s timecode. Cameraderie checks frame rate, presentation start, frame count, framing, and audio presence. A DJI LRF also needs the same base filename as its original.
+
+The checked proxy is stored on the phone and included in both clip and project packages. The manifest records its path and SHA-256 under the associated original. OTIO includes the proxy as alternate media. In Resolve, use **Link Proxy Media** in the Media Pool to choose the file from the ZIP if you need to link it manually. [DJI LRF file guide](https://support.dji.com/help/content?customId=01700006938&spaceId=17) · [Resolve proxy media guide](https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_17_Reference_Manual.pdf#page=180)
+
 ### Send selected project takes
 
 1. Mark the videos you want as **Selected take**. To keep a trim, crop, and LUT without rendering an MP4, open the video from the project or shoot, edit it, and choose **Save cut to project**. The saved cut follows the original when you move it to another shoot.

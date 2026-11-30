@@ -17,6 +17,7 @@ import java.io.StringWriter
 import java.net.URI
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -28,12 +29,16 @@ internal object ResolvePackage {
         fun frames(ms: Long) = (ms * fps / 1_000).roundToLong()
     }
 
-    internal data class Media(val rate: Rate, val durationMs: Long, val audio: Boolean) {
+    internal data class Media @JvmOverloads constructor(
+        val rate: Rate, val durationMs: Long, val audio: Boolean, val startUs: Long = 0,
+    ) {
         companion object {
-            fun inspect(video: VerifiedVideo): Media {
+            fun inspect(video: VerifiedVideo): Media = inspect(video.file, video.durationMs)
+
+            fun inspect(file: File, fallbackDurationMs: Long): Media {
                 val reader = MediaExtractor()
                 try {
-                    reader.setDataSource(video.file.path)
+                    reader.setDataSource(file.path)
                     val tracks = (0 until reader.trackCount).map(reader::getTrackFormat)
                     val videoTrack = tracks.indexOfFirst { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                     check(videoTrack >= 0)
@@ -55,9 +60,10 @@ internal object ResolvePackage {
                         ?: throw IOException("Couldn’t determine a timeline frame rate for this video.")
                     val rates = (1..240).map(::Rate) + listOf(24, 30, 48, 60, 120, 240).map { Rate(it, true) }
                     val rate = rates.minBy { abs(it.fps - nominal) }
-                    val duration = format.getLong(MediaFormat.KEY_DURATION, 0).let { if (it > 0) it / 1_000 else video.durationMs }
+                    val duration = format.getLong(MediaFormat.KEY_DURATION, 0).let { if (it > 0) it / 1_000 else fallbackDurationMs }
+                    if (duration <= 0 || times.isEmpty()) throw IOException("Couldn’t read the clip’s complete timing.")
                     val audio = tracks.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                    return Media(rate, duration.coerceAtLeast(1), audio)
+                    return Media(rate, duration, audio, times.first())
                 } finally { reader.release() }
             }
         }
@@ -68,9 +74,9 @@ internal object ResolvePackage {
         val width: Int, val height: Int, val camera: String?,
     )
 
-    internal data class Input(
+    internal data class Input @JvmOverloads constructor(
         val source: Source, val edit: Media3VideoEdit, val media: Media,
-        val origin: ProjectExportOrigin?, val ride: RideStore.ExportSnapshot?,
+        val origin: ProjectExportOrigin?, val ride: RideStore.ExportSnapshot?, val proxy: VideoProxy? = null,
     ) {
         companion object {
             fun from(context: Context, video: VerifiedVideo, edit: Media3VideoEdit, origin: ProjectExportOrigin?): Input {
@@ -78,7 +84,8 @@ internal object ResolvePackage {
                 val hash = checkNotNull(receipt.sha256)
                 val source = Source(video.name, video.entry.draft.id, receipt.bytes, hash,
                     video.width, video.height, video.entry.draft.cameraModel)
-                return Input(source, edit, Media.inspect(video), origin, RideStore.exportSnapshot(context, hash))
+                val proxy = VideoProxyStore(context.noBackupFilesDir, ProxySource(source.importId, hash)).read()
+                return Input(source, edit, Media.inspect(video), origin, RideStore.exportSnapshot(context, hash), proxy)
             }
         }
     }
@@ -93,6 +100,11 @@ internal object ResolvePackage {
             require(value.isNotBlank() && value != "." && value != ".." && value.none { it == '/' || it == '\\' || it.isISOControl() })
         }
         val path = URI(null, null, if (project) "media/$index/$filename" else "media/$filename", null).toASCIIString()
+        val proxyPath = input.proxy?.let { proxy ->
+            check(proxy.source == ProxySource(source.importId, source.sha256) && proxy.extension in setOf("mp4", "mov"))
+            folder + "proxy/" + filename.substringBeforeLast('.') + "." + proxy.extension
+        }
+        val proxyUrl = proxyPath?.let { URI(null, null, it, null).toASCIIString() }
         val rate = media.rate
         val length = rate.frames(media.durationMs).coerceAtLeast(1)
         val first = rate.frames(input.edit.trim.startMs).coerceIn(0, length - 1)
@@ -126,7 +138,7 @@ internal object ResolvePackage {
         val origin = edit.projectId?.let { id -> ProjectStore(context).use { it.exportOrigin(id, video.entry) } }
         val input = Input.from(context, video, edit, origin)
         saveArchive(context, destination, cancelled) {
-            write(it, input.source, input.edit, input.media, input.origin, input.ride)
+            writeArchive(it, sequenceOf(input), null, cancelled)
         }
     }
 
@@ -157,12 +169,6 @@ internal object ResolvePackage {
         } finally { stage.delete() }
     }
 
-    internal fun write(
-        file: File, source: Source, edit: Media3VideoEdit, media: Media,
-        origin: ProjectExportOrigin?, ride: RideStore.ExportSnapshot?,
-    ) =
-        writeArchive(file, sequenceOf(Input(source, edit, media, origin, ride)), null) { false }
-
     internal fun writeProject(file: File, project: Project, clips: Sequence<Input>, cancelled: () -> Boolean = { false }) =
         writeArchive(file, clips, project, cancelled)
 
@@ -173,7 +179,7 @@ internal object ResolvePackage {
         ZipOutputStream(file.outputStream().buffered()).use { zip ->
             fun add(path: String, bytes: ByteArray) {
                 checkActive(cancelled)
-                val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                val hash = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
                 files.put(path, JSONObject().put("bytes", bytes.size).put("sha256", hash))
                 zip.entry(path, bytes)
             }
@@ -191,6 +197,13 @@ internal object ResolvePackage {
                 cuts.add(cut)
                 val clip = manifestClip(input, cut)
                 clips.add(clip)
+                input.proxy?.let { proxy ->
+                    val path = checkNotNull(cut.proxyPath)
+                    zip.copyProxy(path, proxy, cancelled)
+                    files.put(path, JSONObject().put("bytes", proxy.bytes).put("sha256", proxy.sha256))
+                    clip.put("proxy", JSONObject().put("name", proxy.name).put("relativeUrl", cut.proxyUrl)
+                        .put("bytes", proxy.bytes).put("sha256", proxy.sha256))
+                }
                 input.edit.lut?.let {
                     val path = cut.folder + "look.cube"
                     add(path, cube(it).toByteArray(Charsets.UTF_8))
@@ -212,7 +225,19 @@ internal object ResolvePackage {
             else JSONObject().put("version", 2).put("projectId", project.id).putOpt("shootId", project.shootId)
                 .put("timelineFps", timeline.rate.fps).put("clips", JSONArray(clips))
             manifest.put("files", files).put("timelineMarkers", JSONArray(timeline.xmlMarkers))
-            zip.entry("manifest.json", manifest.toString(2).toByteArray(Charsets.UTF_8))
+            // Keep the manifest’s checksum for readback without including it in the manifest itself.
+            add("manifest.json", manifest.toString(2).toByteArray(Charsets.UTF_8))
+        }
+        ZipFile(file).use { zip ->
+            check(zip.size() == files.length()) { "The package has missing or unexpected files." }
+            for (path in files.keys()) {
+                val entry = zip.getEntry(path) ?: throw IOException("The package is missing $path.")
+                val receipt = files.getJSONObject(path)
+                val hash = zip.getInputStream(entry).use { digest(it, cancelled).hex() }
+                if (entry.size != receipt.getLong("bytes") || hash != receipt.getString("sha256")) {
+                    throw IOException("Couldn’t verify $path in the package.")
+                }
+            }
         }
     }
 
@@ -250,10 +275,15 @@ internal object ResolvePackage {
                 if (kind == "Audio" && !cut.media.audio) node("Gap.1", "")
                     .put("source_range", range(0.0, cut.frames.toDouble(), rate))
                 else {
-                    val reference = typed("ExternalReference.1").put("name", cut.filename).put("metadata", JSONObject())
-                        .put("available_range", range(0.0, cut.length.toDouble(), rate)).put("target_url", cut.path)
-                    node("Clip.1", cut.filename).put("source_range", range(cut.first.toDouble(), cut.frames.toDouble(), rate))
-                        .put("media_reference", reference)
+                    fun reference(url: String) = typed("ExternalReference.1").put("name", cut.filename).put("metadata", JSONObject())
+                        .put("available_range", range(0.0, cut.length.toDouble(), rate)).put("target_url", url)
+                    val proxy = cut.proxyUrl
+                    val sourceRange = range(cut.first.toDouble(), cut.frames.toDouble(), rate)
+                    if (proxy == null) node("Clip.1", cut.filename).put("source_range", sourceRange)
+                        .put("media_reference", reference(cut.path))
+                    else node("Clip.2", cut.filename).put("source_range", sourceRange)
+                        .put("media_references", JSONObject().put("DEFAULT_MEDIA", reference(cut.path)).put("PROXY_MEDIA", reference(proxy)))
+                        .put("active_media_reference_key", "DEFAULT_MEDIA")
                 }
             }
             node("Track.1", kind).put("kind", kind).put("children", JSONArray(clips))
@@ -366,6 +396,32 @@ internal object ResolvePackage {
         closeEntry()
     }
 
+    private fun ZipOutputStream.copyProxy(path: String, proxy: VideoProxy, cancelled: () -> Boolean) {
+        putNextEntry(ZipEntry(path))
+        val digest = MessageDigest.getInstance("SHA-256")
+        var copied = 0L
+        val stream = try { proxy.file.inputStream() } catch (error: IOException) {
+            throw IOException("The attached proxy is unavailable. Attach it again before exporting.", error)
+        }
+        stream.use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                checkActive(cancelled)
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > proxy.bytes - copied) throw IOException("The attached proxy changed. Attach it again before exporting.")
+                write(buffer, 0, count)
+                digest.update(buffer, 0, count)
+                copied += count
+            }
+        }
+        val hash = digest.digest().hex()
+        if (copied != proxy.bytes || hash != proxy.sha256) {
+            throw IOException("The attached proxy couldn’t be verified. Attach it again before exporting.")
+        }
+        closeEntry()
+    }
+
     private fun cube(lut: CubeLut) = buildString {
         append("LUT_3D_SIZE ").append(lut.size).append('\n')
         for (index in lut.rgb.indices step 3) {
@@ -383,6 +439,8 @@ internal object ResolvePackage {
             digest.update(buffer, 0, count)
         }
     }
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
     private fun checkActive(cancelled: () -> Boolean) {
         if (cancelled()) throw IOException("Package export interrupted.")
