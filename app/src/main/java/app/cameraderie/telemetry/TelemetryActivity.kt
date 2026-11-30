@@ -45,7 +45,7 @@ class TelemetryActivity : CameraderieActivity() {
         val playhead = intent.getLongExtra(PLAYHEAD, 0).coerceIn(0, duration)
         val detected = intent.getStringExtra(CAPTURE)?.let(Instant::parse)
         model = ViewModelProvider(this)[TelemetryModel::class.java]
-        model.open(hash, detected)
+        model.open(hash, detected, duration)
         val ui = UiKit(this)
         val (scroll, body) = ui.page()
         scroll.setBackgroundColor(ui.tone.background)
@@ -83,7 +83,7 @@ class TelemetryActivity : CameraderieActivity() {
         ui.add(alignment, markers, 12)
         val mark = ui.action("Mark playhead at %,.3f s".format(playhead / 1000.0)) { model.mark(playhead) }
         ui.add(alignment, mark, 8)
-        val clear = ui.action("Clear highlight markers") { model.clearMarkers() }
+        val clear = ui.action("Clear clip highlights") { model.clearMarkers() }
         ui.add(alignment, clear, 8)
         val original = ui.action("Save ride file") {
             val ride = model.state.value?.ride ?: return@action
@@ -119,7 +119,15 @@ class TelemetryActivity : CameraderieActivity() {
                     else -> "Telemetry overlaps the clip from %,.3f to %,.3f s.".format(overlap.start / 1000.0, overlap.endInclusive / 1000.0)
                 }
                 track.text = "${ride.name} · ${ride.timeline.points} timed samples\n${ride.timeline.first} to ${ride.timeline.last}\n$match"
-                markers.text = if (ride.markers.isEmpty()) "No highlight markers" else ride.markers.joinToString(prefix = "Highlights · ") { "%,.3f s".format(it / 1000.0) }
+                val imported = ride.capture?.let { ride.timeline.alignedHighlights(it, duration, ride.offsetMs) }.orEmpty()
+                val manual = ride.markers
+                markers.text = buildList {
+                    if (manual.isNotEmpty()) add(manual.joinToString(prefix = "Clip highlights · ") { "%,.3f s".format(it / 1000.0) })
+                    if (imported.isNotEmpty()) add(imported.take(10).joinToString(prefix = "Ride highlights · ") { "%,.3f s".format(it / 1000.0) } +
+                        if (imported.size > 10) " · ${imported.size} total" else "")
+                    if (imported.isEmpty() && ride.timeline.highlights.isNotEmpty())
+                        add(if (ride.capture == null) "Enter a clip start time to place ride highlights." else "No ride highlights in this clip.")
+                }.joinToString("\n").ifEmpty { "No highlight markers" }
                 listOf(save, mark, original, export).forEach { it.isEnabled = !state.busy }
                 clear.isEnabled = !state.busy && ride.markers.isNotEmpty()
             }
@@ -146,10 +154,10 @@ internal class TelemetryModel(application: Application) : AndroidViewModel(appli
     private var store: RideStore? = null
     private var capture: Instant? = null
 
-    fun open(hash: String, detected: Instant?) {
+    fun open(hash: String, detected: Instant?, duration: Long) {
         if (store != null) return
         capture = detected
-        store = RideStore(getApplication(), hash)
+        store = RideStore(getApplication(), hash, duration)
         run("Loading ride telemetry…") { saved -> State(saved.get()) }
     }
 
@@ -173,7 +181,7 @@ internal class TelemetryModel(application: Application) : AndroidViewModel(appli
         ride.copy(markers = markers)
     }
 
-    fun clearMarkers() = update("Highlights cleared.") { it.copy(markers = emptyList()) }
+    fun clearMarkers() = update("Clip highlights cleared.") { it.copy(markers = emptyList()) }
 
     private fun update(message: String, change: (RideStore.Ride) -> RideStore.Ride) {
         val ride = state.value?.ride ?: return

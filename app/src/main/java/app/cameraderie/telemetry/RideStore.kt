@@ -9,10 +9,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.time.Instant
 
-internal class RideStore(private val context: Context, sourceHash: String) {
+internal class RideStore(private val context: Context, sourceHash: String, private val durationMs: Long) {
     private val directory = rideDirectory(context, sourceHash)
     private val index = AtomicFile(File(directory, "alignment.json"))
 
@@ -20,14 +21,14 @@ internal class RideStore(private val context: Context, sourceHash: String) {
         val capture: Instant?, val offsetMs: Long = 0, val markers: List<Long> = emptyList())
 
     fun get(): Ride? {
-        val bytes = try { index.readFully() } catch (_: FileNotFoundException) { return null }
-        val data = JSONObject(bytes.toString(Charsets.UTF_8))
-        check(data.getInt("version") == 1)
-        val markers = data.getJSONArray("highlightMarkersMs")
-        return Ride(data.getString("name"), RideFormat.valueOf(data.getString("format")), data.getString("sha256"),
-            RideTimeline(Instant.parse(data.getString("firstSample")), Instant.parse(data.getString("lastSample")), data.getInt("samples")),
-            data.optString("captureStart").takeIf(String::isNotBlank)?.let(Instant::parse), data.getLong("offsetMs"),
-            List(markers.length()) { markers.getLong(it) })
+        val bytes = readAlignment(index) ?: return null
+        val data = JSONObject(String(bytes, Charsets.UTF_8))
+        check(data.getInt("version") == 1 && data.getString("originalVideoSha256") == directory.name)
+        val format = RideFormat.valueOf(data.getString("format"))
+        val hash = data.getString("sha256")
+        val timeline = readTimeline(data, format) { verifiedTrack(directory, hash, format) }
+        return Ride(data.getString("name"), format, hash, timeline, capture(data), data.getLong("offsetMs"),
+            clipHighlights(data))
     }
 
     fun attach(uri: Uri, capture: Instant?): Ride {
@@ -63,6 +64,10 @@ internal class RideStore(private val context: Context, sourceHash: String) {
         .put("firstSample", ride.timeline.first.toString()).put("lastSample", ride.timeline.last.toString())
         .putOpt("captureStart", ride.capture?.toString()).put("offsetMs", ride.offsetMs)
         .put("originalVideoSha256", directory.name).put("highlightMarkersMs", JSONArray(ride.markers))
+        .put("rideHighlightTimes", JSONArray(ride.timeline.highlights.map(Instant::toString)))
+        .put("rideHighlightMarkersMs", JSONArray(ride.capture?.let {
+            ride.timeline.alignedHighlights(it, durationMs, ride.offsetMs)
+        }.orEmpty()))
         .toString(2).toByteArray(Charsets.UTF_8)
 
     private fun payload(ride: Ride) = File(directory, "${ride.hash}.${ride.format.extension}").also { check(hashPattern.matches(ride.hash)) }
@@ -85,20 +90,53 @@ internal class RideStore(private val context: Context, sourceHash: String) {
 
     companion object {
         // Preserve the saved alignment document, including fields written by newer versions.
-        fun exportSnapshot(context: Context, sourceHash: String): ExportSnapshot? {
+        fun exportSnapshot(context: Context, sourceHash: String, durationMs: Long): ExportSnapshot? {
             val directory = rideDirectory(context, sourceHash)
-            val alignment = try {
-                AtomicFile(File(directory, "alignment.json")).openRead().use { it.readBounded(256 * 1024) }
-            } catch (_: FileNotFoundException) { return null }
-            val data = JSONObject(alignment.toString(Charsets.UTF_8))
+            val alignment = readAlignment(AtomicFile(File(directory, "alignment.json"))) ?: return null
+            val data = JSONObject(String(alignment, Charsets.UTF_8))
             check(data.getInt("version") == 1 && data.getString("originalVideoSha256") == sourceHash)
-            val hash = data.getString("sha256").also { check(hashPattern.matches(it)) }
             val format = RideFormat.valueOf(data.getString("format"))
+            val track = verifiedTrack(directory, data.getString("sha256"), format)
+            val offset = data.getLong("offsetMs")
+            val rideHighlights = capture(data)?.let {
+                readTimeline(data, format) { track }.alignedHighlights(it, durationMs, offset)
+            }.orEmpty()
+            val markers = (clipHighlights(data) + rideHighlights).distinct().sorted()
+            return ExportSnapshot(format.extension, track, alignment, offset, markers)
+        }
+
+        private fun capture(data: JSONObject): Instant? =
+            data.optString("captureStart").takeIf(String::isNotBlank)?.let(Instant::parse)
+
+        private fun clipHighlights(data: JSONObject): List<Long> =
+            data.getJSONArray("highlightMarkersMs").let { markers -> List(markers.length(), markers::getLong) }
+
+        private fun readAlignment(index: AtomicFile): ByteArray? = try {
+            index.openRead().use { it.readBounded(MAX_ALIGNMENT_BYTES) }
+        } catch (_: FileNotFoundException) {
+            null
+        }
+
+        private fun verifiedTrack(directory: File, hash: String, format: RideFormat): ByteArray {
+            check(hashPattern.matches(hash))
             val track = File(directory, "$hash.${format.extension}").inputStream().use { it.readBounded(MAX_BYTES) }
             check(digest(track) == hash)
-            val markers = listOfNotNull(data.optJSONArray("highlightMarkersMs"), data.optJSONArray("rideHighlightMarkersMs"))
-                .flatMap { list -> List(list.length()) { list.getLong(it) } }.distinct().sorted()
-            return ExportSnapshot(format.extension, track, alignment, data.getLong("offsetMs"), markers)
+            return track
+        }
+
+        private fun readTimeline(data: JSONObject, format: RideFormat, track: () -> ByteArray): RideTimeline {
+            val imported = data.optJSONArray("rideHighlightTimes")
+            val stored = RideTimeline(Instant.parse(data.getString("firstSample")),
+                Instant.parse(data.getString("lastSample")), data.getInt("samples"),
+                imported?.let { times -> List(times.length()) { Instant.parse(times.getString(it)) } }.orEmpty())
+            if (imported != null) return stored
+            return try {
+                TelemetryTrack.read(track(), format)
+            } catch (error: InterruptedIOException) {
+                throw error
+            } catch (_: Exception) {
+                stored
+            }
         }
 
         private fun rideDirectory(context: Context, sourceHash: String): File {
@@ -107,6 +145,7 @@ internal class RideStore(private val context: Context, sourceHash: String) {
         }
 
         private const val MAX_BYTES = 16 * 1024 * 1024
+        private const val MAX_ALIGNMENT_BYTES = 1024 * 1024
         private val hashPattern = Regex("[0-9a-f]{64}")
         private val payloadPattern = Regex("[0-9a-f]{64}\\.(gpx|csv|json)")
         private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }

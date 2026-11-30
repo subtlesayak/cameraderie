@@ -29,6 +29,7 @@ internal object ResolvePackage {
     internal data class Rate(val timebase: Int, val ntsc: Boolean = false) {
         val fps get() = if (ntsc) timebase * 1_000.0 / 1_001 else timebase.toDouble()
         fun frames(ms: Long) = (ms * fps / 1_000).roundToLong()
+        fun nanosAt(frame: Long) = (frame / fps * 1_000_000_000).roundToLong()
     }
 
     internal data class Media @JvmOverloads constructor(
@@ -87,7 +88,7 @@ internal object ResolvePackage {
                 val source = Source(video.name, video.entry.draft.id, receipt.bytes, hash,
                     video.width, video.height, video.entry.draft.cameraModel)
                 val proxy = VideoProxyStore(context.noBackupFilesDir, ProxySource(source.importId, hash)).read()
-                return Input(source, edit, Media.inspect(video), origin, RideStore.exportSnapshot(context, hash), proxy)
+                return Input(source, edit, Media.inspect(video), origin, RideStore.exportSnapshot(context, hash, video.durationMs), proxy)
             }
         }
     }
@@ -113,8 +114,12 @@ internal object ResolvePackage {
         val last = rate.frames(input.edit.trim.endMs).coerceIn(first + 1, length)
         val frames = last - first
         val timelineEndSeconds = timelineStartSeconds + frames / rate.fps
-        val markers = input.ride?.markers.orEmpty().filter { it >= input.edit.trim.startMs && it < input.edit.trim.endMs }
-            .map { (rate.frames(it) - first).coerceIn(0, frames - 1) }.distinct().sorted()
+        val startNanos = rate.nanosAt(first)
+        val endNanos = rate.nanosAt(last)
+        val markers = input.ride?.markers.orEmpty().filter {
+            val timeNanos = it * 1_000_000.0
+            timeNanos >= startNanos && timeNanos < endNanos
+        }.map { (rate.frames(it) - first).coerceIn(0, frames - 1) }.distinct().sorted()
     }
 
     private data class Position(val cut: Cut, val start: Long, val end: Long)
@@ -220,8 +225,8 @@ internal object ResolvePackage {
                     if (it.extension == "gpx") {
                         val capture = TelemetryTrack.instant(JSONObject(String(it.alignment, Charsets.UTF_8)).optString("captureStart"))
                         if (capture != null) {
-                            val start = capture.plusNanos((cut.first / cut.rate.fps * 1_000_000_000).roundToLong())
-                            val end = capture.plusNanos((cut.last / cut.rate.fps * 1_000_000_000).roundToLong())
+                            val start = capture.plusNanos(cut.startNanos)
+                            val end = capture.plusNanos(cut.endNanos)
                             val parts = JSONArray()
                             GpxOverlay.create(it.track, start, end, it.offsetMs, cancelled).forEachIndexed { index, part ->
                                 val path = cut.folder + "ride/overlay-${index + 1}.gpx"

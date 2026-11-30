@@ -68,7 +68,9 @@ The checked proxy is stored on the phone and included in both clip and project p
 
 Open **Ride telemetry** from the editor and attach a GPX track or route, a CSV with a timestamp column, or a JSON sample array. Timestamp fields such as `time`, `timestamp`, and `timestamp_ms` accept ISO 8601 timestamps with offsets or Unix timestamps in seconds or milliseconds.
 
-Confirm the clip’s start time and check the overlap with the track. A positive offset moves samples later in the clip. To mark a highlight, position the video playhead before opening the telemetry screen. Use **Save ride file** and **Save alignment JSON** to export both files. The association is stored against the verified original’s checksum.
+Confirm the clip’s start time and check the overlap with the track. A positive offset moves the ride samples and imported highlights later in the clip. Cameraderie reads highlights from GPX extensions, CSV marker rows, and JSON marker arrays.
+
+To add your own clip highlight, position the video playhead before opening **Ride telemetry**, then tap **Mark playhead**. Use **Clear clip highlights** to remove playhead marks. Resolve packages place both kinds of highlights on the exported cut’s frame grid. Use **Save ride file** and **Save alignment JSON** to export both files. The association is stored against the verified original’s checksum.
 
 ## Relink an existing library
 

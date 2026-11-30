@@ -17,6 +17,24 @@ class GpxTrackTest {
         assertEquals(Instant.parse("2026-01-01T00:00:02Z"), timeline.last)
     }
 
+    @Test fun readsOnlyOpenGripRootHighlightsAndSupportsRidesWithoutGpsFixes() {
+        val source = """<gpx xmlns="http://www.topografix.com/GPX/1/1"
+            xmlns:og="https://opengrip.app/telemetry/1" xmlns:other="https://example.com/test" version="1.1">
+            <metadata><extensions><og:highlight time="2025-01-01T00:00:00Z"/></extensions></metadata>
+            <extensions>
+                <other:highlight time="2025-02-01T00:00:00Z"/>
+                <og:highlight time="2026-01-01T00:00:02.250Z"/>
+                <og:highlight time="bad"/>
+            </extensions>
+            </gpx>"""
+        val timeline = TelemetryTrack.read(source.toByteArray(), RideFormat.GPX)
+        val highlight = Instant.parse("2026-01-01T00:00:02.250Z")
+        assertEquals(0, timeline.points)
+        assertEquals(listOf(highlight), timeline.highlights)
+        assertEquals(highlight, timeline.first)
+        assertEquals(listOf(3250L), timeline.alignedHighlights(Instant.parse("2026-01-01T00:00:00Z"), 5000, 1000))
+    }
+
     @Test fun rejectsExternalEntityDeclarations() {
         val source = """<!DOCTYPE gpx [<!ENTITY remote SYSTEM "file:///test.gpx">]><gpx>&remote;</gpx>"""
         assertTrue(runCatching { TelemetryTrack.read(source.toByteArray(), RideFormat.GPX) }.isFailure)

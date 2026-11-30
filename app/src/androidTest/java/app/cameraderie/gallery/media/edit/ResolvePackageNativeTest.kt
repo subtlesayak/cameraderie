@@ -5,13 +5,16 @@ import app.cameraderie.gallery.media.history.ProjectExportOrigin
 import app.cameraderie.telemetry.RideFormat
 import app.cameraderie.telemetry.RideStore
 import app.cameraderie.telemetry.TelemetryTrack
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.UUID
 import java.util.zip.ZipFile
 import kotlin.random.Random
 
@@ -105,11 +108,68 @@ class ResolvePackageNativeTest {
                     val receipt = manifest.getJSONObject("files").getJSONObject(path)
                     val contents = bytes(path)
                     assertEquals(contents.size, receipt.getInt("bytes"))
-                    val hash = MessageDigest.getInstance("SHA-256").digest(contents)
-                        .joinToString("") { byte -> "%02x".format(byte) }
-                    assertEquals(hash, receipt.getString("sha256"))
+                    assertEquals(sha256(contents), receipt.getString("sha256"))
                 }
             }
         } finally { file.delete() }
     }
+
+    @Test fun restoresLegacyRideHighlightsAndExportsThemInsideTheFractionalCut() {
+        val context = NativeChecks.instance.targetContext
+        val sourceHash = sha256(UUID.randomUUID().toString().toByteArray())
+        val directory = File(context.noBackupFilesDir, "ride-telemetry/$sourceHash")
+        val file = Files.createTempFile(context.cacheDir.toPath(), "resolve-highlights-", ".zip").toFile()
+        try {
+            check(directory.mkdirs())
+            val capture = "2026-11-24T14:18:53Z"
+            val track = """{"version":1,"samples":[{"timestamp":"$capture"}],"markers":[
+                {"timestamp":"2026-11-24T14:18:53.244Z"},
+                {"timestamp":"2026-11-24T14:18:53.255Z"},
+                {"timestamp":"2026-11-24T14:18:53.850Z"},
+                {"timestamp":"2026-11-24T14:18:57.252Z"},
+                {"timestamp":"2026-11-24T14:18:57.255Z"}]}""".toByteArray()
+            val trackHash = sha256(track)
+            File(directory, "$trackHash.json").writeBytes(track)
+            val originalAlignment = JSONObject().put("version", 1).put("name", "ride.json")
+                .put("format", "JSON").put("sha256", trackHash).put("originalVideoSha256", sourceHash)
+                .put("samples", 6).put("firstSample", capture).put("lastSample", "2026-11-24T14:18:57.255Z")
+                .put("captureStart", capture).put("offsetMs", 250)
+                .put("highlightMarkersMs", JSONArray(listOf(900, 1100))).toString().toByteArray()
+            val alignment = File(directory, "alignment.json")
+            alignment.writeBytes(originalAlignment)
+            val ride = checkNotNull(RideStore.exportSnapshot(context, sourceHash, 4523))
+            assertEquals(listOf(494L, 505L, 900L, 1100L, 4502L, 4505L), ride.markers)
+            assertArrayEquals(track, ride.track)
+            assertArrayEquals(originalAlignment, ride.alignment)
+            assertArrayEquals(originalAlignment, alignment.readBytes())
+
+            val project = ResolvePackage.Project("Mountain pass", "project", "shoot")
+            val source = ResolvePackage.Source("ride.MP4", "verified-import", 450_000, sourceHash, 3840, 2160, "Action 6")
+            val origin = ProjectExportOrigin(project.id, project.shootId, source.importId, sourceHash)
+            val input = ResolvePackage.Input(source, Media3VideoEdit(TrimRange(489, 4500), null, null),
+                ResolvePackage.Media(ResolvePackage.Rate(24, true), 4504, true), origin, ride)
+            ResolvePackage.writeProject(file, project, sequenceOf(input))
+            ZipFile(file).use { zip ->
+                val manifest = zip.getInputStream(checkNotNull(zip.getEntry("manifest.json"))).use { inputStream ->
+                    JSONObject(inputStream.reader(Charsets.UTF_8).readText())
+                }
+                val markers = manifest.getJSONArray("timelineMarkers")
+                assertEquals(listOf(0L, 10L, 14L, 95L), List(markers.length(), markers::getLong))
+            }
+
+            val store = RideStore(context, sourceHash, 4523)
+            val restored = checkNotNull(store.get())
+            assertEquals(1, restored.timeline.points)
+            assertEquals(5, restored.timeline.highlights.size)
+            store.save(restored.copy(offsetMs = 500))
+            assertEquals(listOf(744L, 755L, 900L, 1100L, 1350L),
+                RideStore.exportSnapshot(context, sourceHash, 4523)?.markers)
+        } finally {
+            directory.deleteRecursively()
+            file.delete()
+        }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
