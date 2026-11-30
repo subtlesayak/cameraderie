@@ -1,0 +1,10 @@
+<resources>
+    <string name="nav_cameras">Cameras</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_projects">Projects</string>
+    <string name="nav_settings">Settings</string>
+    <style name="TextAppearance.Cameraderie.Nav.Compact" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:textSize">9sp</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+</resources>

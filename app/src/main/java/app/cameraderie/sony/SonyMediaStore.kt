@@ -36,11 +36,15 @@ internal class SonyMediaStore(private val context:Context,injectedHistory:Import
             check(stamped.st_mtime==time/1000) { "Imported capture-date timestamp was not retained" }
         }
     }
+    data class RestoredFile(val directory: String, val receipt: ImportHistoryReceipt) {
+        init { require(AlbumMediaFile.isRestoreDirectory(directory)) }
+    }
+
     fun port(copy:(MediaImportTransaction.Item,Uri)->MediaImportTransaction.Copied,cancelled:()->Boolean,published:(MediaImportTransaction.Item,Uri)->Unit={_,_->},capture:(MediaImportTransaction.Item)->CameraCaptureTime?={null},
         historyDraft:((MediaImportTransaction.Item,Uri)->ImportHistoryDraft)?=null,
-        documentFile:AlbumMediaFile?=null, documentMetadata: ImportCaptureMetadata? = null)=object:MediaImportTransaction.Port {
+        documentFile:AlbumMediaFile?=null, documentMetadata: ImportCaptureMetadata? = null, restoredFile: RestoredFile? = null)=object:MediaImportTransaction.Port {
         private fun file(item:MediaImportTransaction.Item) = documentFile?.also { check(it.name==item.name) } ?: SonyImportPlan.file(item.name)
-        private val album =
+        private val album = restoredFile?.directory ?:
             if (documentFile != null && !documentFile.image && !documentFile.video) AlbumMediaFile.DOWNLOAD_DIRECTORY
             else SonyImportPlan.ALBUM
 
@@ -51,6 +55,7 @@ internal class SonyMediaStore(private val context:Context,injectedHistory:Import
             val plan=file(item)
             val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
             val collection = when {
+                restoredFile != null -> MediaStore.Downloads.getContentUri(volume)
                 plan.video -> MediaStore.Video.Media.getContentUri(volume)
                 plan.image -> MediaStore.Images.Media.getContentUri(volume)
                 else -> MediaStore.Downloads.getContentUri(volume)
@@ -96,6 +101,11 @@ internal class SonyMediaStore(private val context:Context,injectedHistory:Import
             if(documentFile!=null) checkNotNull(copied.sha256)
             val checked=resolver.openInputStream(uri)!!.use {
                 SonyOriginalVerification.verify(it,item.bytes,documentFile==null && plan.raw,cancelled,copied.sha256)
+            }
+            if (restoredFile != null) {
+                check(checked.sha256 == restoredFile.receipt.sha256 && checked.bytes == restoredFile.receipt.bytes)
+                receipts[destination] = restoredFile.receipt.copy(displayName = item.name, sourceHashMatched = true)
+                return
             }
             var width:Int?=null;var height:Int?=null;var actualMime=plan.mime
             if(documentFile==null && !plan.raw && !plan.video) {

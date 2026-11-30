@@ -2,7 +2,7 @@ package app.cameraderie.gallery.media.history
 
 /** Durable publication history; completion and current local availability differ. */
 enum class ImportHistoryStage { STAGING, VERIFIED, COMPLETE, INTERRUPTED }
-enum class ImportProvenance { OFFERED_CAMERA_BYTES, PHONE_JPEG_REDUCTION, LEGACY_UNKNOWN, DOCUMENT_BYTES, FRAME_FROM_ORIGINAL, TRIM_FROM_ORIGINAL, EDITED_FROM_ORIGINAL }
+enum class ImportProvenance { OFFERED_CAMERA_BYTES, PHONE_JPEG_REDUCTION, LEGACY_UNKNOWN, DOCUMENT_BYTES, FRAME_FROM_ORIGINAL, TRIM_FROM_ORIGINAL, EDITED_FROM_ORIGINAL, PROJECT_BACKUP_BYTES }
 enum class ImportCompletionKind { OBSERVED_PUBLICATION, RECOVERED_VERIFIED, LEGACY_ROW_ADDED }
 
 data class ProjectExportOrigin(
@@ -24,8 +24,13 @@ data class ImportHistoryDraft(
     val videoSource:String?=null,val framePositionMs:Long?=null,
     val trimStartUs:Long?=null,val trimEndUs:Long?=null,
     val projectExport: ProjectExportOrigin? = null,
+    val backupProvenance: ImportProvenance? = null,
 ) {
+    val sourceProvenance: ImportProvenance get() = backupProvenance ?: provenance
+
     init {
+        if (backupProvenance != null) require(provenance == ImportProvenance.PROJECT_BACKUP_BYTES &&
+            backupProvenance != ImportProvenance.PROJECT_BACKUP_BYTES)
         require(id.isNotBlank() && displayName.isNotBlank());LocalMediaIdentity.key(uri)
         if (folderTree != null) LocalMediaIdentity.requireFolderTree(folderTree)
         if (LocalMediaIdentity.isFolderReservation(uri)) require(folderTree != null && uri == LocalMediaIdentity.folderReservation(id))

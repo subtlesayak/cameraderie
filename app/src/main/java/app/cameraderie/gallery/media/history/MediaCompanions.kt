@@ -17,7 +17,7 @@ internal class MediaCompanions(entries: List<ImportHistoryEntry>) {
     init {
         val verified = entries.filter { entry ->
             entry.stage == ImportHistoryStage.COMPLETE && entry.receipt?.sha256 != null &&
-                entry.draft.provenance in ORIGINAL_PROVENANCE && entry.draft.offeredReduced != true
+                entry.draft.sourceProvenance in ORIGINAL_PROVENANCE && entry.draft.offeredReduced != true
         }
         val bySource = verified.filter { it.draft.companionParentReference == null }
             .mapNotNull { entry -> entry.draft.sourceItemReference?.let { it to entry } }
@@ -98,7 +98,7 @@ internal class MediaCompanions(entries: List<ImportHistoryEntry>) {
         AlbumMediaFile.document(entry.draft.displayName)?.raw == true
 
     private companion object {
-        val ORIGINAL_PROVENANCE = setOf(ImportProvenance.OFFERED_CAMERA_BYTES, ImportProvenance.DOCUMENT_BYTES)
+        val ORIGINAL_PROVENANCE =             setOf(ImportProvenance.OFFERED_CAMERA_BYTES, ImportProvenance.DOCUMENT_BYTES)
         val WAV_MIME = setOf("audio/wav", "audio/x-wav")
     }
 }

@@ -1,8 +1,10 @@
 # Using Cameraderie
 
+Use the bottom bar to open **Cameras** for connections and shooting, **Library** for saved media and imports, **Projects** to organize shoots, and **Settings** for preferences, permissions, and About Cameraderie.
+
 ## Import files
 
-1. Open **Import from files or a memory card**. Choose individual files or a source folder from Android’s picker.
+1. Open **Library**, then choose **Import from phone or SD card**. Choose individual files or a source folder from Android’s picker.
 2. Choose **Import to phone** to save photos and videos in `DCIM/Cameraderie` and other supported files in `Download/Cameraderie`. Use **Import to folder** to pick a destination.
 3. Open **Library** to see the saved copy, capture information, and import receipt. Use **Share** to send selected files through Android.
 
@@ -16,13 +18,13 @@ Open the thumbnail and use **Companion files** to see the other files and their 
 
 ## Connect directly to a camera
 
-Choose the adapter in Cameraderie and follow its pairing or connection prompt. The [compatibility matrix](COMPATIBILITY.md) lists connection methods and available features. If the camera is recording or busy, finish the capture before opening playback. To continue interrupted downloads, reconnect to the same camera, refresh its catalogue, and open **Download queue**. Review any prompts to restart a transfer.
+Open **Cameras**, choose the adapter, and follow its pairing or connection prompt. The [compatibility matrix](COMPATIBILITY.md) lists connection methods and available features. If the camera is recording or busy, finish the capture before opening playback. To continue interrupted downloads, reconnect to the same camera, refresh its catalogue, and open **Download queue**. Review any prompts to restart a transfer.
 
 ### Connect over USB
 
 1. Connect the camera with a data cable to an Android phone with USB host support. Choose PTP, MTP, or the camera’s media-transfer option.
 2. Tap **Connect a USB camera** in Cameraderie and grant Android access to the selected device. When the catalogue loads, select the files to import.
-3. Choose the phone album or a destination folder. Cameraderie verifies the saved bytes against the transferred file. If Android presents the camera as a drive instead, use **Import from files or a memory card**.
+3. Choose the phone album or a destination folder. Cameraderie verifies the saved bytes against the transferred file. If Android presents the camera as a drive instead, use **Import from phone or SD card** in Library.
 
 ### Sony USB viewfinder
 
@@ -48,7 +50,11 @@ Open the project or shoot menu, choose **Back up project** or **Back up shoot**,
 
 Cameraderie checks each source against its Library receipt and reads the saved ZIP back before showing **Backup verified**. Library details record the date of the last successful backup for that file. An interrupted backup may leave a file ending in `.partial`.
 
-Unzip the archive to recover the files. The `manifest.json` lists their names, paths, SHA-256 hashes, and shoot assignments. The archive contains assigned Library files. Saved editor cuts, private proxy and telemetry attachments, and exports that haven’t been added to the project are stored separately.
+### Restore a backup
+
+Open the **Projects** menu, choose **Restore backup**, and select a project or shoot ZIP. Cameraderie checks every file against the manifest and creates a separate project with its notes, shoot order, file assignments, and selected takes. A shoot backup restores that shoot in its own project. The app reuses matching Library files after checking their bytes again. Newly restored files appear in Library and under **Download → Cameraderie → Restored** in Android. Keep free phone storage for a temporary copy of the ZIP as well as any files Cameraderie needs to restore. If the phone runs out of space, any files already verified and saved can be reused when you retry.
+
+You can also unzip the archive on a computer. The `manifest.json` lists their names, paths, SHA-256 hashes, and shoot assignments. The archive contains assigned Library files. Saved editor cuts, private proxy and telemetry attachments, and exports that haven’t been added to the project are stored separately.
 
 ## Edit a video
 

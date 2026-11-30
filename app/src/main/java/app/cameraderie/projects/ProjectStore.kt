@@ -194,6 +194,30 @@ internal class ProjectStore(context: Context, name: String = "projects.db") : Cl
         } finally { db.endTransaction() }
     }
 
+    fun restoreProject(project: Project, shoots: List<ProjectShoot>, media: List<ProjectMedia>): String {
+        val id = UUID.randomUUID().toString()
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("projects", null, projectValues(project.name, project.notes).apply { put("id", id) })
+            val shootIds = shoots.withIndex().associate { (position, shoot) ->
+                val newId = UUID.randomUUID().toString()
+                db.insertOrThrow("project_shoots", null, namedValues(shoot.name, shoot.notes).apply {
+                    put("project_id", id)
+                    put("id", newId)
+                    put("position", position)
+                })
+                shoot.id to newId
+            }
+            for (item in media) {
+                db.insertOrThrow("project_media", null, mediaValues(id, item))
+                item.shootId?.let { check(assignShoot(db, id, item.importId, shootIds.getValue(it), SQLiteDatabase.CONFLICT_ABORT)) }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return id
+    }
+
     fun recordBackup(media: List<ProjectMedia>, receipt: BackupReceipt) {
         val db = helper.writableDatabase
         db.beginTransactionNonExclusive()
@@ -252,13 +276,7 @@ internal class ProjectStore(context: Context, name: String = "projects.db") : Cl
             var added = 0
             for (entry in entries) {
                 val item = ProjectMedia.from(entry) ?: continue
-                val values = ContentValues().apply {
-                    put("project_id", id)
-                    put("import_id", item.importId)
-                    put("sha256", item.sha256)
-                    put("name", item.name)
-                }
-                val inserted = db.insertWithOnConflict("project_media", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+                val inserted = db.insertWithOnConflict("project_media", null, mediaValues(id, item), SQLiteDatabase.CONFLICT_IGNORE) != -1L
                 if (shootId == null) {
                     if (inserted) added++
                 } else {
@@ -333,6 +351,14 @@ internal class ProjectStore(context: Context, name: String = "projects.db") : Cl
     private fun touch(db: SQLiteDatabase, id: String) {
         val values = ContentValues().apply { put("updated_at", System.currentTimeMillis()) }
         db.update("projects", values, "id=?", arrayOf(id))
+    }
+
+    private fun mediaValues(id: String, item: ProjectMedia) = ContentValues().apply {
+        put("project_id", id)
+        put("import_id", item.importId)
+        put("sha256", item.sha256)
+        put("name", item.name)
+        put("selected_take", if (item.selectedTake) 1 else 0)
     }
 
     private fun projectValues(name: String, notes: String) =

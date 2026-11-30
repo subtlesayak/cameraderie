@@ -173,6 +173,7 @@ class SqliteImportHistoryStore(context:Context,name:String="import_history.db"):
     internal fun encode(d:ImportHistoryDraft)=JSONObject().apply {
         put("v",1);put("id",d.id);put("uri",d.uri);put("name",d.displayName);put("bytes",d.expectedBytes);put("provenance",d.provenance.name)
         putOpt("videoSource",d.videoSource);putOpt("framePositionMs",d.framePositionMs)
+        putOpt("backupProvenance",d.backupProvenance?.name)
         d.projectExport?.let { origin ->
             put("projectExport", JSONObject()
                 .put("project", origin.projectId).putOpt("shoot", origin.shootId)
@@ -192,7 +193,7 @@ class SqliteImportHistoryStore(context:Context,name:String="import_history.db"):
             j.optJSONObject("projectExport")?.let { origin ->
                 ProjectExportOrigin(origin.getString("project"), origin.stringOrNull("shoot"),
                     origin.getString("sourceId"), origin.getString("sourceSha"))
-            })
+            }, j.stringOrNull("backupProvenance")?.let(ImportProvenance::valueOf))
     }
     internal fun encode(r:ImportHistoryReceipt)=JSONObject().apply {
         put("v",1);put("bytes",r.bytes);putOpt("sha",r.sha256);put("mime",r.mime);put("sourceMatched",r.sourceHashMatched)

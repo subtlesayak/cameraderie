@@ -23,7 +23,13 @@ class LocalImportedMedia(context:Context,album:String=SonyImportPlan.ALBUM) {
     private val app=context.applicationContext
     private val resolver get()=app.contentResolver
     private val directories = if (album == SonyImportPlan.ALBUM) listOf(album, AlbumMediaFile.DOWNLOAD_DIRECTORY) else listOf(album)
-    private val directoryScope = "${MediaStore.MediaColumns.RELATIVE_PATH} IN (${directories.joinToString { "?" }})"
+    private val relativePath = MediaStore.MediaColumns.RELATIVE_PATH
+    private val includeRestored = album == SonyImportPlan.ALBUM
+    private val directoryArgs = directories + if (includeRestored) listOf(AlbumMediaFile.RESTORE_ROOT + "%") else emptyList()
+    private val directoryScope = "($relativePath IN (${directories.joinToString { "?" }})" +
+        (if (includeRestored) " OR $relativePath LIKE ?" else "") + ")"
+
+    private fun inAlbum(path: String) = path in directories || (includeRestored && AlbumMediaFile.isRestoreDirectory(path))
     data class Snapshot(val uri:String,val name:String,val mime:String,val bytes:Long,
         val owned:Boolean,val inAlbum:Boolean,val pending:Boolean,val width:Int?,val height:Int?,
         val dateTaken:Long?,val dateAdded:Long?,val dateModified:Long?) {
@@ -42,7 +48,7 @@ class LocalImportedMedia(context:Context,album:String=SonyImportPlan.ALBUM) {
         val w=long(c,MediaStore.MediaColumns.WIDTH)?.takeIf { it<=Int.MAX_VALUE }?.toInt()
         val h=long(c,MediaStore.MediaColumns.HEIGHT)?.takeIf { it<=Int.MAX_VALUE }?.toInt()
         return Snapshot(uri,text(MediaStore.MediaColumns.DISPLAY_NAME),text(MediaStore.MediaColumns.MIME_TYPE),c.getLong(c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)),
-            text(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)==app.packageName,text(MediaStore.MediaColumns.RELATIVE_PATH) in directories,
+            text(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)==app.packageName,inAlbum(text(relativePath)),
             c.getInt(c.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_PENDING))!=0,if(w!=null && h!=null)w else null,if(w!=null && h!=null)h else null,
             long(c,MediaStore.Images.ImageColumns.DATE_TAKEN),long(c,MediaStore.MediaColumns.DATE_ADDED)?.let { Math.multiplyExact(it,1000L) },long(c,MediaStore.MediaColumns.DATE_MODIFIED))
     }
@@ -87,10 +93,15 @@ class LocalImportedMedia(context:Context,album:String=SonyImportPlan.ALBUM) {
     fun removePending(value:String):Boolean {
         check(!LocalMediaIdentity.isFolderDocument(value) && !LocalMediaIdentity.isFolderReservation(value))
         LocalMediaIdentity.key(value)
-        val where="${MediaStore.MediaColumns.IS_PENDING}=1 AND $directoryScope AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=?"
+        val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE) }
+        val path = (resolver.query(Uri.parse(value), arrayOf(relativePath), args, null)
+            ?: throw IOException("Local media provider unavailable")).use { if (it.moveToFirst()) it.getString(0) else null }
+        if (path == null) return snapshot(value) == null
+        if (!inAlbum(path)) return false
+        val where="${MediaStore.MediaColumns.IS_PENDING}=1 AND $relativePath=? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=?"
         // A no-match guard may throw on newer providers. Successful readback
         // still must establish absence; a published/unknown row stays retained.
-        val deleted=try { resolver.delete(Uri.parse(value),where,(directories + app.packageName).toTypedArray()) } catch(_:SecurityException) { 0 }
+        val deleted=try { resolver.delete(Uri.parse(value),where,arrayOf(path, app.packageName)) } catch(_:SecurityException) { 0 }
         check(deleted in 0..1)
         return deleted==1 || snapshot(value)==null
     }
@@ -99,14 +110,14 @@ class LocalImportedMedia(context:Context,album:String=SonyImportPlan.ALBUM) {
         val args=Bundle().apply {
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING,MediaStore.MATCH_INCLUDE)
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION,"${MediaStore.MediaColumns.IS_PENDING}=? AND $directoryScope AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=?")
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,(listOf(if (pending) "1" else "0") + directories + app.packageName).toTypedArray())
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,(listOf(if (pending) "1" else "0") + directoryArgs + app.packageName).toTypedArray())
         }
         (resolver.query(collection,columns,args,null) ?: throw IOException("Local media provider unavailable")).use { cursor ->
             while(cursor.moveToNext()) {
                 if(cancelled())throw java.io.InterruptedIOException()
                 val id=cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID));check(id>0)
-                val relativePath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH))
-                val sourceCollection = if (relativePath == AlbumMediaFile.DOWNLOAD_DIRECTORY)
+                val path = cursor.getString(cursor.getColumnIndexOrThrow(relativePath)).orEmpty()
+                val sourceCollection = if (path == AlbumMediaFile.DOWNLOAD_DIRECTORY || AlbumMediaFile.isRestoreDirectory(path))
                     MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else collection
                 val item = read(cursor, ContentUris.withAppendedId(sourceCollection, id).toString())
                 if(item.owned && item.inAlbum && item.pending==pending)block(item)

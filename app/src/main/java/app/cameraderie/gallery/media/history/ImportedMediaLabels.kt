@@ -44,6 +44,7 @@ object ImportedMediaLabels {
         if(entry.draft.provenance==ImportProvenance.EDITED_FROM_ORIGINAL)return "Edited MP4 · from verified original"
         if(entry.draft.provenance==ImportProvenance.TRIM_FROM_ORIGINAL)return "Trimmed video · stream copy"
         if(entry.draft.provenance==ImportProvenance.FRAME_FROM_ORIGINAL)return "JPEG frame from original video"
+        if(entry.draft.provenance==ImportProvenance.PROJECT_BACKUP_BYTES)return "Restored from verified backup"
         if(entry.draft.provenance==ImportProvenance.DOCUMENT_BYTES)return "Selected file · unchanged"
         if(entry.draft.provenance==ImportProvenance.LEGACY_UNKNOWN)return "Earlier import · quality unknown"
         if(entry.draft.provenance==ImportProvenance.PHONE_JPEG_REDUCTION)return "Created on this phone · ${quality(entry.draft.requestedQuality) ?: "JPEG"}"

@@ -13,7 +13,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
@@ -24,17 +23,13 @@ import app.gripbridge.core.DjiSession
 import app.gripbridge.core.Recording
 import app.cameraderie.gallery.GalleryConnectFlow
 import app.cameraderie.gallery.GalleryConnectionUi
-import app.cameraderie.gallery.media.DocumentImportActivity
 import app.cameraderie.gallery.media.GalleryMediaActivity
-import app.cameraderie.gallery.media.history.ImportedImagesActivity
 import app.cameraderie.gallery.net.CameraWifiAccess
-import app.cameraderie.projects.ProjectsActivity
 import app.cameraderie.sony.SonyGalleryActivity
-import app.cameraderie.sony.SonyImportPreferences
 import app.cameraderie.sony.SonyViewfinderActivity
-import app.cameraderie.ui.AboutActivity
 import app.cameraderie.ui.CameraderieActivity
 import app.cameraderie.ui.UiKit
+import app.cameraderie.ui.WorkspacePage
 import app.cameraderie.ui.openAppPermissionSettings
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -89,21 +84,6 @@ class MainActivity : CameraderieActivity() {
         super.onCreate(state)
         ui = UiKit(this)
         val (scroll, body) = ui.page()
-        scroll.setBackgroundColor(ui.tone.background)
-        scroll.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsets.CONSUMED
-        }
-        ui.add(body, ui.text("Cameraderie", UiKit.Type.display, bold = true).apply { isAccessibilityHeading = true }, 20)
-        val projects = ui.card(body, "Projects", prominent = true)
-        ui.add(projects, ui.action("Open projects", primary = true) { open(ProjectsActivity::class.java) })
-
-        val library = ui.card(body, "Library")
-        ui.add(library, ui.action("Open library", primary = true) { open(ImportedImagesActivity::class.java) })
-        ui.add(library, ui.action("Import from files or a memory card") { open(DocumentImportActivity::class.java) }, 8)
-        ui.add(library, ui.action("Relink OpenGrip library") { open(LibraryTransferActivity::class.java) }, 8)
-
         val dji = ui.card(body, CameraAdapters.action6.name)
         status = ui.text("Checking camera access…", UiKit.Type.body, bold = true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -153,21 +133,11 @@ class MainActivity : CameraderieActivity() {
         openSonyViewfinder = ui.action("Open Sony USB viewfinder") { open(SonyViewfinderActivity::class.java) }
         ui.add(sony, openSonyViewfinder, 8)
         ui.add(sony, ui.text("Camera files via ${CameraAdapters.sonyA6400.transports.joinToString(" or ")}", secondary = true), 8)
-        ui.add(sony, ui.action("Default photo import quality") { SonyImportPreferences(this).show(this) }, 8)
         val usb = ui.card(body, "USB cameras")
         openUsb = ui.action("Connect a USB camera") { startActivity(SonyGalleryActivity.usbConnectionIntent(this)) }
         ui.add(usb, openUsb)
         ui.add(usb, ui.text("Browse and import over PTP or MTP.", secondary = true), 8)
-        val privacy = ui.card(body, "Privacy")
-        val prefs = SonyImportPreferences(this)
-        val screenshots = ui.toggle("Allow gallery screenshots") { allowed ->
-            runCatching { prefs.allowGalleryScreenshots = allowed }.onFailure { toast("Couldn’t save the screenshot preference.") }
-        }
-        screenshots.isChecked = prefs.allowGalleryScreenshots
-        ui.add(privacy, screenshots)
-        val about = ui.card(body)
-        ui.add(about, ui.action("About Cameraderie") { open(AboutActivity::class.java) })
-        setContentView(scroll)
+        WorkspacePage.install(this, scroll, WorkspacePage.CAMERAS, showTitle = true)
         bound = bindService(Intent(this, GalleryService::class.java), connection, Context.BIND_AUTO_CREATE)
         render()
     }

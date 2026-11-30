@@ -172,7 +172,7 @@ internal object ProjectBackup {
         val receipt = checkNotNull(entry.receipt)
         return JSONObject().put("importId", item.importId).put("name", item.name).put("path", relative)
             .put("bytes", receipt.bytes).put("sha256", item.sha256).put("mime", receipt.mime)
-            .put("sourceHashMatched", receipt.sourceHashMatched).put("provenance", entry.draft.provenance.name)
+            .put("sourceHashMatched", receipt.sourceHashMatched).put("provenance", entry.draft.sourceProvenance.name)
             .putOpt("camera", entry.draft.cameraModel).putOpt("companionFor", entry.draft.companionFor)
             .putOpt("requestedQuality", entry.draft.requestedQuality).putOpt("offeredReduced", entry.draft.offeredReduced)
             .putOpt("captureDate", receipt.captureDate).putOpt("captureTime", receipt.captureTime)
@@ -194,7 +194,7 @@ internal object ProjectBackup {
         return "Cameraderie-$safe-${Instant.now().toString().take(10)}-${UUID.randomUUID().toString().take(12)}"
     }
 
-    private fun portableFilename(name: String): String =
+    internal fun portableFilename(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|]|\\p{Cntrl}"), "_").trimEnd('.', ' ').takeIf { it.isNotBlank() } ?: "file"
 
     private fun checkActive(cancelled: () -> Boolean) {

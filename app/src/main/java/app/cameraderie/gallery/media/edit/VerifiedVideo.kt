@@ -35,8 +35,8 @@ internal data class VerifiedVideo(
         fun supports(entry: ImportHistoryEntry): Boolean {
             val receipt = entry.receipt ?: return false
             return entry.stage == ImportHistoryStage.COMPLETE &&
-                (entry.draft.provenance == ImportProvenance.OFFERED_CAMERA_BYTES ||
-                    entry.draft.provenance == ImportProvenance.DOCUMENT_BYTES) &&
+                (entry.draft.sourceProvenance == ImportProvenance.OFFERED_CAMERA_BYTES ||
+                    entry.draft.sourceProvenance == ImportProvenance.DOCUMENT_BYTES) &&
                 entry.draft.offeredReduced != true && receipt.mime in videoTypes && receipt.sha256 != null &&
                 receipt.bytes == entry.draft.expectedBytes
         }

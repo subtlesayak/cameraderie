@@ -1,11 +1,18 @@
 package app.cameraderie.projects
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.CancellationSignal
 import app.cameraderie.NativeChecks
 import app.cameraderie.gallery.media.history.ImportHistoryDraft
 import app.cameraderie.gallery.media.history.ImportHistoryEntry
 import app.cameraderie.gallery.media.history.ImportHistoryReceipt
+import app.cameraderie.gallery.media.history.ImportHistoryRepository
 import app.cameraderie.gallery.media.history.ImportHistoryStage
 import app.cameraderie.gallery.media.history.ImportProvenance
+import app.cameraderie.gallery.media.history.LocalImportedMedia
+import app.cameraderie.gallery.media.history.SqliteImportHistoryStore
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -107,6 +114,85 @@ class ProjectBackupNativeTest {
         assertThrows(IOException::class.java) {
             ProjectBackup.verifyArchive(damaged.inputStream(), receipt) { false }
         }
+    }
+
+    @Test fun restoresPublishedFilesAndShootMembershipAndReusesVerifiedCopies() {
+        val context = NativeChecks.instance.targetContext
+        val token = UUID.randomUUID().toString()
+        val projectDb = "restore-project-$token.db"
+        val historyDb = "restore-history-$token.db"
+        val archive = File.createTempFile("restore-$token-", ".zip", context.cacheDir)
+        val first = jpeg(Color.RED)
+        val second = jpeg(Color.BLUE)
+        val entries = listOf(entry(31, "ridge.JPG", "image/jpeg", first, "Sony a6400"),
+            entry(32, "ridge.JPG", "image/jpeg", second, "Sony a7 III"))
+        val media = entries.map { checkNotNull(ProjectMedia.from(it)) }
+        val snapshot = ProjectBackupSnapshot(Project("project", "Diaries", "Route notes", media.size),
+            listOf(ProjectShoot("day1", "Day 1", "Departure", 1), ProjectShoot("day2", "Day 2", "Summit", 1)),
+            null, listOf(media[0].copy(shootId = "day1"), media[1].copy(shootId = "day2", selectedTake = true)))
+        val archiveReceipt = ProjectBackup.writeArchive(snapshot, entries.associateBy { it.draft.id },
+            archive.outputStream(), { false }) { if (it == entries.first()) first.inputStream() else second.inputStream() }
+
+        try {
+            ProjectStore(context, projectDb).use { projects ->
+                SqliteImportHistoryStore(context, historyDb).use { records ->
+                    val history = ImportHistoryRepository(records, LocalImportedMedia(context))
+                    try {
+                        val original = projects.create("Diaries", "Current project")
+                        val good = archive.readBytes()
+                        archive.writeBytes(good.copyOf(good.size - 14))
+                        assertThrows(IOException::class.java) {
+                            ProjectRestore.restoreStaged(context, projects, history, archive, archiveReceipt.sha256, CancellationSignal())
+                        }
+                        assertEquals(listOf(original), projects.projects().map(Project::id))
+                        assertEquals(0, records.countCompleted())
+                        archive.writeBytes(good)
+
+                        fun restore() = ProjectRestore.restoreStaged(context, projects, history, archive,
+                            archiveReceipt.sha256, CancellationSignal())
+                        val restored = restore()
+                        assertEquals(2, restored.restored)
+                        assertEquals(0, restored.reused)
+                        assertEquals("Current project", projects.project(original)?.notes)
+                        assertEquals("Route notes", projects.project(restored.projectId)?.notes)
+                        val shoots = projects.shoots(restored.projectId)
+                        assertEquals(listOf("Day 1" to "Departure", "Day 2" to "Summit"), shoots.map { it.name to it.notes })
+                        val files = projects.media(restored.projectId)
+                        assertEquals(listOf("ridge.JPG", "ridge.JPG"), files.map(ProjectMedia::name))
+                        assertEquals(shoots.map(ProjectShoot::id), files.map(ProjectMedia::shootId))
+                        assertEquals(listOf(false, true), files.map(ProjectMedia::selectedTake))
+                        files.forEachIndexed { index, file ->
+                            val imported = checkNotNull(records.find(file.importId))
+                            assertEquals(ImportProvenance.PROJECT_BACKUP_BYTES, imported.draft.provenance)
+                            assertEquals(entries[index].draft.provenance, imported.draft.sourceProvenance)
+                            assertTrue(history.local.verify(imported) { false })
+                            assertEquals(entries[index].draft.cameraModel, imported.draft.cameraModel)
+                            assertEquals(entries[index].receipt?.captureDate, imported.receipt?.captureDate)
+                        }
+                        val again = restore()
+                        assertEquals(0, again.restored)
+                        assertEquals(2, again.reused)
+                        assertEquals(files.map(ProjectMedia::importId), projects.media(again.projectId).map(ProjectMedia::importId))
+                    } finally {
+                        history.list().filter { it.draft.sourceScope == archiveReceipt.sha256 }.forEach {
+                            context.contentResolver.delete(Uri.parse(it.draft.uri), null, null)
+                        }
+                    }
+                }
+            }
+        } finally {
+            archive.delete()
+            context.deleteDatabase(projectDb)
+            context.deleteDatabase(historyDb)
+        }
+    }
+
+    private fun jpeg(color: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        return try {
+            bitmap.eraseColor(color)
+            ByteArrayOutputStream().also { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }.toByteArray()
+        } finally { bitmap.recycle() }
     }
 
     private fun entry(id: Int, name: String, mime: String, bytes: ByteArray, model: String) = ImportHistoryEntry(

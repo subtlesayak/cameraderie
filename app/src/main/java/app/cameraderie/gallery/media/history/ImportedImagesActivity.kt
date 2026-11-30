@@ -10,14 +10,15 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.*
 import app.cameraderie.ui.CameraderieActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import app.cameraderie.R
+import app.cameraderie.LibraryTransferActivity
 import app.cameraderie.gallery.media.DocumentImportActivity
+import app.cameraderie.gallery.media.GalleryMediaActivity
 import app.cameraderie.gallery.media.edit.VideoEditorActivity
 import app.cameraderie.gallery.media.edit.VerifiedVideo
 import app.cameraderie.projects.ProjectMedia
@@ -29,6 +30,7 @@ import app.cameraderie.sony.SonyScreenWindows
 import app.cameraderie.sony.SonySelectionMarker
 import app.cameraderie.ui.RoundedMediaImageView
 import app.cameraderie.ui.UiKit
+import app.cameraderie.ui.WorkspacePage
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -72,6 +74,7 @@ open class ImportedImagesActivity:CameraderieActivity() {
     private val selected=linkedSetOf<String>()
     private var selecting=false
     private val pickingForProject by lazy { intent.getBooleanExtra(PICK_FOR_PROJECT, false) }
+    private val isLibraryTab by lazy { !pickingForProject && WorkspacePage.isDestination(intent) }
     private var loading=false
     private var busy=false
     private lateinit var emptyImport: android.widget.Button
@@ -97,16 +100,27 @@ open class ImportedImagesActivity:CameraderieActivity() {
                 if(w!=oldw)post { if(!isDestroyed && ::grid.isInitialized)updateLayout() }
             }
         }.apply { orientation=LinearLayout.VERTICAL;setBackgroundColor(ui.tone.background);setPadding(ui.dp(16),0,ui.dp(16),0) }
-        root.setOnApplyWindowInsetsListener { view,insets ->
-            val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(bars.left+ui.dp(16),bars.top,bars.right+ui.dp(16),bars.bottom);WindowInsets.CONSUMED
-        }
         toolbar=MaterialToolbar(this).apply {
             title="Library";subtitle="On this phone";setTitleTextColor(ui.tone.text);setSubtitleTextColor(ui.tone.secondary)
-            setNavigationIcon(R.drawable.ic_arrow_back);navigationContentDescription=if(pickingForProject) "Back to project" else "Back to Cameraderie";setNavigationOnClickListener { finish() }
+            if (!isLibraryTab) {
+                setNavigationIcon(R.drawable.ic_arrow_back)
+                navigationContentDescription = if (pickingForProject) "Back to project" else "Back"
+                setNavigationOnClickListener { finish() }
+            }
             menu.add("Import from phone or SD card").setOnMenuItemClickListener {
                 openFileImport()
                 true
+            }
+            if (isLibraryTab) {
+                menu.add("Download queue").setOnMenuItemClickListener {
+                    startActivity(Intent(this@ImportedImagesActivity, GalleryMediaActivity::class.java)
+                        .putExtra(GalleryMediaActivity.EXTRA_SHOW_QUEUE, true))
+                    true
+                }
+                menu.add("Relink OpenGrip library").setOnMenuItemClickListener {
+                    startActivity(Intent(this@ImportedImagesActivity, LibraryTransferActivity::class.java))
+                    true
+                }
             }
             menu.add("Refresh").setOnMenuItemClickListener { if(!busy)load();true }
             selectButton=menu.add("Select files").apply {
@@ -144,7 +158,8 @@ open class ImportedImagesActivity:CameraderieActivity() {
         recycler=RecyclerView(this).apply { itemAnimator=null;clipToPadding=false;setPadding(0,ui.dp(8),0,ui.dp(8)) }
         grid=GridLayoutManager(this,columns());adapter=MediaAdapter();recycler.layoutManager=grid;recycler.adapter=adapter
         root.addView(recycler,LinearLayout.LayoutParams(-1,0,1f))
-        setContentView(root);refreshSelection();updateLayout()
+        WorkspacePage.install(this, root, WorkspacePage.LIBRARY.takeIf { isLibraryTab })
+        refreshSelection();updateLayout()
     }
 
     private fun openFileImport() {

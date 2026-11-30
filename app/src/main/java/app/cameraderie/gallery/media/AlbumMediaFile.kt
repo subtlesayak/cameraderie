@@ -7,6 +7,10 @@ internal data class AlbumMediaFile(val name: String, val mime: String, val video
 
     companion object {
         const val DOWNLOAD_DIRECTORY = "Download/Cameraderie/"
+        const val RESTORE_ROOT = DOWNLOAD_DIRECTORY + "Restored/"
+        private val restoredPath = Regex("${RESTORE_ROOT}[0-9a-f]{12}-[1-9][0-9]*/")
+
+        fun isRestoreDirectory(path: String) = restoredPath.matches(path)
 
         private val rawTypes = mapOf(
             "dng" to "image/x-adobe-dng", "arw" to "image/x-sony-arw",

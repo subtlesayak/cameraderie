@@ -3,11 +3,11 @@ package app.cameraderie.projects
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
 import android.os.CancellationSignal
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
-import android.view.WindowInsets
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -30,6 +30,7 @@ import app.cameraderie.sony.SonyScreenProtection
 import app.cameraderie.sony.SonyScreenWindows
 import app.cameraderie.ui.CameraderieActivity
 import app.cameraderie.ui.UiKit
+import app.cameraderie.ui.WorkspacePage
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
@@ -51,10 +52,13 @@ class ProjectsActivity : CameraderieActivity() {
     private var filters = MediaFilters()
     private val cancelOnExit = CancellationSignal()
     private var exportingResolve = false
-    private var backupCancellation: CancellationSignal? = null
+    private var fileCancellation: CancellationSignal? = null
     private val backupFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folder ->
         val id = projectId ?: return@registerForActivityResult
-        if (folder != null && backupCancellation == null) backUp(id, folder)
+        if (folder != null && fileCancellation == null) backUp(id, folder)
+    }
+    private val restoreDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && projectId == null && fileCancellation == null) restore(uri)
     }
     private val resolveDestination = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val id = projectId ?: return@registerForActivityResult
@@ -90,17 +94,14 @@ class ProjectsActivity : CameraderieActivity() {
         filters = MediaFilters.restore(savedInstanceState?.getBundle(FILTERS))
         ui = UiKit(this)
         val root = ui.column().apply { setBackgroundColor(ui.tone.background) }
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsets.CONSUMED
-        }
         toolbar = MaterialToolbar(this).apply {
             title = "Projects"
             setTitleTextColor(ui.tone.text)
-            setNavigationIcon(R.drawable.ic_arrow_back)
-            navigationContentDescription = "Back"
-            setNavigationOnClickListener { finish() }
+            if (projectId != null) {
+                setNavigationIcon(R.drawable.ic_arrow_back)
+                navigationContentDescription = "Back"
+                setNavigationOnClickListener { finish() }
+            }
         }
         root.addView(toolbar)
         header = ui.column().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(8)) }
@@ -111,7 +112,7 @@ class ProjectsActivity : CameraderieActivity() {
             clipToPadding = false
         }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        WorkspacePage.install(this, root, WorkspacePage.PROJECTS.takeIf { projectId == null })
     }
 
     override fun onResume() {
@@ -198,16 +199,16 @@ class ProjectsActivity : CameraderieActivity() {
             } == true
         }
         if (selectedVideo) toolbar.menu.add("Save selected takes for Resolve").apply {
-            isEnabled = !exportingResolve && backupCancellation == null
+            isEnabled = !exportingResolve && fileCancellation == null
             setOnMenuItemClickListener {
-                if (!exportingResolve && backupCancellation == null) resolveDestination.launch("Cameraderie-Selected-Takes.zip")
+                if (!exportingResolve && fileCancellation == null) resolveDestination.launch("Cameraderie-Selected-Takes.zip")
                 true
             }
         }
         toolbar.menu.add(if (activeShoot == null) "Back up project" else "Back up shoot").apply {
-            isEnabled = backupCancellation == null && !exportingResolve
+            isEnabled = fileCancellation == null && !exportingResolve
             setOnMenuItemClickListener {
-                if (backupCancellation == null && !exportingResolve) backupFolder.launch(null)
+                if (fileCancellation == null && !exportingResolve) backupFolder.launch(null)
                 true
             }
         }
@@ -223,38 +224,58 @@ class ProjectsActivity : CameraderieActivity() {
         }
     }
 
-    private fun backUp(id: String, folder: android.net.Uri) {
+    private fun backUp(id: String, folder: Uri) = fileOperation(
+        if (shootId == null) "Back up project" else "Back up shoot", "Preparing backup…",
+        run = { signal, progress -> ProjectBackup.save(this, store, history, id, shootId, folder, signal, progress) },
+    ) { result ->
+        message = result.fold({ backup ->
+            "Backup verified · ${fileCount(backup.count)}\n${backup.name}" +
+                if (backup.receiptSaved) "" else "\nThe Library backup status couldn’t be saved."
+        }, { (it as? IOException)?.message ?: "Couldn’t save the backup. Check the files and folder." })
+        load()
+    }
+
+    private fun restore(uri: Uri) = fileOperation(
+        "Restore backup", "Reading backup…",
+        run = { signal, progress -> ProjectRestore.restore(this, store, history, uri, signal, progress) },
+    ) { result ->
+        result.onSuccess {
+            toast("Backup restored · ${fileCount(it.restored + it.reused)}")
+            open(it.projectId)
+        }.onFailure {
+            toast((it as? IOException)?.message ?: "Couldn’t restore the backup. Check available space and try again.")
+        }
+        load()
+    }
+
+    private fun <T> fileOperation(title: String, preparing: String,
+                                  run: (CancellationSignal, (String) -> Unit) -> T, finished: (Result<T>) -> Unit) {
         val signal = CancellationSignal()
-        backupCancellation = signal
+        fileCancellation = signal
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(if (shootId == null) "Back up project" else "Back up shoot")
-            .setMessage("Preparing backup…")
-            .setCancelable(false)
-            .setNegativeButton("Cancel", null)
-            .create()
+            .setTitle(title).setMessage(preparing).setCancelable(false).setNegativeButton("Cancel", null).create()
         SonyScreenWindows.showMedia(dialog, this)
         val cancel = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)
         cancel.setOnClickListener {
             signal.cancel()
             cancel.isEnabled = false
-            dialog.setMessage("Cancelling backup…")
+            dialog.setMessage("Cancelling…")
         }
-        work({ runCatching {
-            ProjectBackup.save(this, store, history, id, shootId, folder, signal) { status ->
-                runOnUiThread { if (dialog.isShowing && !signal.isCanceled) dialog.setMessage(status) }
-            }
-        } }) { result ->
-            backupCancellation = null
+        work({ runCatching { run(signal) { status ->
+            runOnUiThread { if (dialog.isShowing && !signal.isCanceled) dialog.setMessage(status) }
+        } } }) { result ->
+            fileCancellation = null
             dialog.dismiss()
-            message = result.fold({ backup ->
-                "Backup verified · ${fileCount(backup.count)}\n${backup.name}" +
-                    if (backup.receiptSaved) "" else "\nThe Library backup status couldn’t be saved."
-            }, { (it as? IOException)?.message ?: "Couldn’t save the backup. Check the files and folder." })
-            load()
+            finished(if (signal.isCanceled && result.isFailure) Result.failure(IOException("Cancelled.")) else result)
         }
     }
 
     private fun showProjects(projects: List<Project>) {
+        toolbar.menu.clear()
+        toolbar.menu.add("Restore backup").setOnMenuItemClickListener {
+            if (fileCancellation == null) restoreDocument.launch(arrayOf("application/zip", "application/octet-stream"))
+            true
+        }
         header.removeAllViews()
         ui.add(header, ui.action("New project", primary = true) { edit(null) })
         if (projects.isEmpty()) ui.add(header, ui.text("No projects yet.", secondary = true), 12)
@@ -546,7 +567,7 @@ class ProjectsActivity : CameraderieActivity() {
 
     override fun onDestroy() {
         cancelOnExit.cancel()
-        backupCancellation?.cancel()
+        fileCancellation?.cancel()
         worker.execute { store.close() }
         worker.shutdown()
         super.onDestroy()

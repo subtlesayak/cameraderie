@@ -24,7 +24,7 @@ Both shoots belong to one project. You can review the whole trip, open just the 
 - Create **Malaysian Diaries** with **Day 1 · Departure** and **Day 2 · Mountain pass**. Use verified media from the a6400, Action 6, and X4, plus audio, a ride track, and shoot notes.
 - Review both shoots offline after restarting the app. Confirm that project and shoot views show the correct media and that filters work across camera brands.
 - Reassign a verified original between shoots and confirm that its filename, SHA-256, and Library receipt are unchanged.
-- Open a selected take from a shoot, export a separate file, and verify its association with the shoot and original. Check that a verified backup can be read from the selected destination.
+- Open a selected take from a shoot, export a separate file, and verify its association with the shoot and original. Restore a verified backup from the selected destination. Verify shoot order, notes, assignments, selected takes, and original file hashes.
 
 ## Emulator verification
 
@@ -47,6 +47,8 @@ The three-camera check imported the complete 1,183,762,666-byte X4 INSV through 
 The companion check used a synthetic RAW and two JPEGs through Android’s folder picker. Library grouped the matching RAW and JPEG and showed the other JPEG separately. Opening the group reached the exact RAW, and selection could select just that file. After an offline restart, the shoot displayed one row for the two assigned files, with individual actions for each. Independent readback matched all three saved files and their SHA-256 receipts. A unit fixture checked a DJI WAV linked to its exact video original.
 
 The backup check created **Malaysian Diaries** with two shoots and saved both the full project and Day 2 to an Android-selected folder offline. The project ZIP included all six assigned files while the project showed only selected takes. The Day 2 ZIP included its three files. Independent ZIP readback on macOS matched every file and SHA-256, the shoot order, both sets of notes, and the selected take. The check used a verified Action 6 MP4, WAV derived from its audio, and synthetic still, INSV, and GPX fixtures. Changing one byte of a test JPEG caused the next backup to fail. The incomplete copy was removed and both previous ZIPs retained their checksums. Library still showed the last verified backup date after an offline restart.
+
+The offline Android 12 restore check opened both backups from the Projects tab. Restoring Malaysian Diaries recreated the two shoots and all six files. Restoring the Day 2 archive created a separate project and reused all three matching Library files. Independent readback verified both projects' notes, ordered shoots, selected takes, and every restored filename and SHA-256. The restored Action 6 file still offered editing. A native test also verified that a truncated ZIP creates no project and two distinct files with the same filename can both be restored.
 
 ## Desktop interchange verification
 
