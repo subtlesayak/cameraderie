@@ -6,7 +6,9 @@ import android.media.MediaFormat
 import android.net.Uri
 import app.cameraderie.gallery.media.history.ProjectExportOrigin
 import app.cameraderie.projects.ProjectStore
+import app.cameraderie.telemetry.GpxOverlay
 import app.cameraderie.telemetry.RideStore
+import app.cameraderie.telemetry.TelemetryTrack
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParserFactory
@@ -214,7 +216,23 @@ internal object ResolvePackage {
                     val track = cut.folder + "ride/track.${it.extension}"
                     add(alignment, it.alignment)
                     add(track, it.track)
-                    if (project != null) clip.put("ride", JSONObject().put("alignment", alignment).put("track", track))
+                    val ride = JSONObject().put("alignment", alignment).put("track", track)
+                    if (it.extension == "gpx") {
+                        val capture = TelemetryTrack.instant(JSONObject(String(it.alignment, Charsets.UTF_8)).optString("captureStart"))
+                        if (capture != null) {
+                            val start = capture.plusNanos((cut.first / cut.rate.fps * 1_000_000_000).roundToLong())
+                            val end = capture.plusNanos((cut.last / cut.rate.fps * 1_000_000_000).roundToLong())
+                            val parts = JSONArray()
+                            GpxOverlay.create(it.track, start, end, it.offsetMs, cancelled).forEachIndexed { index, part ->
+                                val path = cut.folder + "ride/overlay-${index + 1}.gpx"
+                                add(path, part.bytes)
+                                parts.put(JSONObject().put("gpx", path).put("startSeconds", part.startSeconds)
+                                    .put("endSeconds", part.endSeconds))
+                            }
+                            if (parts.length() > 0) ride.put("overlays", parts)
+                        }
+                    }
+                    clip.put("ride", ride)
                 }
             }
             val first = cuts.firstOrNull() ?: throw IOException("Mark at least one verified original video as a selected take.")

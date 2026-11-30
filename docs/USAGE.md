@@ -47,7 +47,9 @@ Open a verified original from **Library** and tap **Edit video**. Set the crop d
 3. Import `timeline.otio` in Resolve. `timeline.xml` is the Final Cut Pro 7 XML fallback. Relink to the original if Resolve prompts for media. Both timelines use frame-rounded versions of the cut and include source audio when present. The manifest also records the exact trim in milliseconds.
 4. Apply `look.cube` and the crop settings in the manifest when you want to reproduce the phone edit. If a ride is attached, the `ride` folder contains the original track and its saved alignment. Highlight markers inside the selected trim are placed on the exported timeline.
 
-In GPStitch, use the exported GPX for a transparent overlay. A ride sample’s position on the cut is its timestamp minus the saved clip start, plus the saved ride offset, minus the trim start. Use the alignment JSON to check matching events in the video and track before placing the rendered overlay in Resolve. [GPStitch overlay workflow](https://github.com/Romancha/GPStitch#overlay-only-mode) · [Resolve timeline import guide](https://documents.blackmagicdesign.com/UserManuals/DaVinciResolveReferenceManual.pdf)
+When an attached GPX has a saved capture time and overlaps the cut, the package includes one `overlay-*.gpx` per continuous portion of the ride. The GPX applies the saved offset and uses the timeline’s frame-rounded trim. It includes timestamps, coordinates, and available elevation.
+
+Open each overlay GPX in GPStitch and render a transparent MOV with **MOV (PNG)**. In Resolve, place each render at the clip start plus its `ride.overlays[].startSeconds` in `manifest.json`, and trim it at the clip start plus `endSeconds`. Leave gaps between the specified ranges. Use the original ride file and alignment JSON to check events in the footage. [GPStitch overlay workflow](https://github.com/Romancha/GPStitch#overlay-only-mode) · [Resolve timeline import guide](https://documents.blackmagicdesign.com/UserManuals/DaVinciResolveReferenceManual.pdf)
 
 ### Attach a proxy
 
@@ -59,7 +61,7 @@ The checked proxy is stored on the phone and included in both clip and project p
 
 1. Mark the videos you want as **Selected take**. To keep a trim, crop, and LUT without rendering an MP4, open the video from the project or shoot, edit it, and choose **Save cut to project**. The saved cut follows the original when you move it to another shoot.
 2. Open the project or shoot menu and choose **Save selected takes for Resolve**. The project export follows shoot order, then the files’ order within each shoot. Each clip uses its saved project cut, its latest linked published trim if available, or its full length.
-3. Unzip the package and place each original at the path recorded in `manifest.json`. Numbered media folders keep clips with identical filenames distinct. Each clip has its own trim, camera source, and checksums, with LUT and ride files under its numbered `clips` folder when available.
+3. Unzip the package and place each original at the path recorded in `manifest.json`. Numbered media folders keep clips with identical filenames distinct. Each clip has its own trim, camera source, and checksums, with LUT and ride files under its numbered `clips` folder when available. Use that clip’s `ride.overlays` placement times for its GPX overlays.
 4. Import `timeline.otio` in Resolve. If you use the XML fallback, clip placement and markers are rounded to the timeline frame rate. Both formats keep gaps in the audio track where a clip has no source audio.
 
 ## Attach ride telemetry
