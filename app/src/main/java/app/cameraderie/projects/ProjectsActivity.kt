@@ -21,6 +21,7 @@ import app.cameraderie.gallery.media.edit.VideoEditorActivity
 import app.cameraderie.gallery.media.history.ImportHistoryEntry
 import app.cameraderie.gallery.media.history.ImportHistoryRepository
 import app.cameraderie.gallery.media.history.ImportedImagesActivity
+import app.cameraderie.gallery.media.history.MediaCompanions
 import app.cameraderie.gallery.media.history.MediaFacets
 import app.cameraderie.gallery.media.history.MediaFilterDialog
 import app.cameraderie.gallery.media.history.MediaFilters
@@ -127,6 +128,7 @@ class ProjectsActivity : CameraderieActivity() {
         val selectedSources: Map<String, String>,
         val exports: List<ImportHistoryEntry>,
         val originals: Map<String, ImportHistoryEntry>,
+        val companions: MediaCompanions,
     )
 
     private fun load() {
@@ -156,11 +158,17 @@ class ProjectsActivity : CameraderieActivity() {
             media.forEach { add(it.importId) }
             exports.mapNotNull { it.draft.projectExport?.sourceImportId }.forEach(::add)
         })
-        return ProjectDetails(project, shoots, activeShoot, media, selectedSources, exports, originals)
+        val localCompanions = MediaCompanions(media.mapNotNull { item ->
+            originals[item.importId]?.takeIf { it.receipt?.sha256 == item.sha256 }
+        })
+        val companions = if (localCompanions.hasGroups) {
+            MediaCompanions(history.list { cancelOnExit.isCanceled })
+        } else localCompanions
+        return ProjectDetails(project, shoots, activeShoot, media, selectedSources, exports, originals, companions)
     }
 
     private fun showDetails(details: ProjectDetails) {
-        val (project, shoots, activeShoot, media, selectedSources, exports, originals) = details
+        val (project, shoots, activeShoot, media, selectedSources, exports, originals, companions) = details
         val mediaFacts = media.associateWith { item ->
             val entry = originals[item.importId]?.takeIf { ProjectMedia.from(it)?.sha256 == item.sha256 }
             MediaFacets.from(entry, item.name, setOfNotNull(item.shootId)).copy(selectedTake = item.selectedTake)
@@ -175,9 +183,9 @@ class ProjectsActivity : CameraderieActivity() {
         val filterStatus = if (filters.count == 0) null
             else "Showing ${visibleMedia.size + visibleExports.size} of ${media.size + exports.size} files"
         if (activeShoot == null) {
-            showProject(project, shoots, visibleMedia, visibleExports, filterStatus)
+            showProject(project, shoots, visibleMedia, visibleExports, filterStatus, companions)
         } else {
-            showShoot(project, activeShoot, shoots, visibleMedia, visibleExports, filterStatus)
+            showShoot(project, activeShoot, shoots, visibleMedia, visibleExports, filterStatus, companions)
         }
         val selectedVideo = media.any { item ->
             item.selectedTake && originals[item.importId]?.let { entry ->
@@ -213,7 +221,7 @@ class ProjectsActivity : CameraderieActivity() {
     }
 
     private fun showProject(project: Project, shoots: List<ProjectShoot>, media: List<ProjectMedia>,
-                            exports: List<ImportHistoryEntry>, filterStatus: String?) {
+                            exports: List<ImportHistoryEntry>, filterStatus: String?, companions: MediaCompanions) {
         toolbar.title = project.name
         toolbar.menu.clear()
         header.removeAllViews()
@@ -232,18 +240,14 @@ class ProjectsActivity : CameraderieActivity() {
             }
             if (media.isNotEmpty()) {
                 add(Row("Project media"))
-                addAll(media.map { item ->
-                    Row(mediaLabel(item, names[item.shootId] ?: "Unassigned")) {
-                        showMediaActions(project.id, item, shoots)
-                    }
-                })
+                addAll(mediaRows(project.id, media, shoots, companions, names))
             }
             addAll(exportRows(exports, names))
         })
     }
 
     private fun showShoot(project: Project, shoot: ProjectShoot, shoots: List<ProjectShoot>, media: List<ProjectMedia>,
-                          exports: List<ImportHistoryEntry>, filterStatus: String?) {
+                          exports: List<ImportHistoryEntry>, filterStatus: String?, companions: MediaCompanions) {
         toolbar.title = shoot.name
         toolbar.subtitle = project.name
         toolbar.menu.clear()
@@ -261,11 +265,35 @@ class ProjectsActivity : CameraderieActivity() {
         ui.add(header, ui.action("Add from Library", primary = true, onClick = ::pickMedia))
         showNotes(shoot.notes)
         showStatus(media.size, filterStatus)
-        setRows(media.map { item -> Row(mediaLabel(item)) { showMediaActions(project.id, item, shoots) } } + exportRows(exports))
+        setRows(mediaRows(project.id, media, shoots, companions) + exportRows(exports))
     }
 
-    private fun mediaLabel(item: ProjectMedia, shoot: String? = null): String {
-        val details = listOfNotNull(shoot, "Selected take".takeIf { item.selectedTake })
+    private fun mediaRows(projectId: String, media: List<ProjectMedia>, shoots: List<ProjectShoot>,
+                          companions: MediaCompanions, shootNames: Map<String, String>? = null): List<Row> {
+        val byId = media.associateBy(ProjectMedia::importId)
+        val groups = companions.groups(media.map(ProjectMedia::importId)) { byId.getValue(it).shootId }
+        return groups.map { ids ->
+            val files = ids.map(byId::getValue)
+            val first = files.first()
+            val shoot = shootNames?.let { it[first.shootId] ?: "Unassigned" }
+            Row(mediaLabel(first, shoot, files.size, files.any(ProjectMedia::selectedTake))) {
+                if (files.size == 1) showMediaActions(projectId, first, shoots)
+                else SonyScreenWindows.showMedia(
+                    MaterialAlertDialogBuilder(this).setTitle("Companion files")
+                        .setItems(files.map { mediaLabel(it) }.toTypedArray()) { _, index ->
+                            showMediaActions(projectId, files[index], shoots)
+                        }
+                        .setNegativeButton("Close", null).create(),
+                    this
+                )
+            }
+        }
+    }
+
+    private fun mediaLabel(item: ProjectMedia, shoot: String? = null, fileCount: Int = 1,
+                           selected: Boolean = item.selectedTake): String {
+        val details = listOfNotNull(shoot, "${fileCount} files".takeIf { fileCount > 1 },
+            "Selected take".takeIf { selected })
         return if (details.isEmpty()) item.name else item.name + "\n" + details.joinToString(" · ")
     }
 

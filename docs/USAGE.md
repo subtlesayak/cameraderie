@@ -8,6 +8,12 @@
 
 File import works independently of camera brand. Supported files include JPEG, HEIF, TIFF, common camera RAW formats, and MP4, MOV, and AVCHD video. You can also save WAV, M4A, MP3, and FLAC audio, GPX tracks, and Insta360 INSV and INSP files. INSV and INSP are preserved for use in compatible software. Cameraderie can read the Insta360 camera model and capture time from the original file. If the camera recorded time without a timezone, Library shows it as camera time. Thumbnail and playback support depend on the file format and the phone.
 
+## Browse companion files
+
+Library shows one thumbnail for a matching RAW and JPEG, with a **2 files** badge. Cameraderie pairs verified originals when exactly one RAW and one JPEG share a filename stem, camera model, and capture timestamp. It also groups verified DNG and WAV companions when the camera identifies their JPEG or video original.
+
+Open the thumbnail and use **Companion files** to see the other files and their individual receipts. **Select files** shows each file separately for sharing or adding to a project. A project groups companions assigned to the same shoot or left unassigned together. Open the group to choose which file to mark, move, or open.
+
 ## Connect directly to a camera
 
 Choose the adapter in Cameraderie and follow its pairing or connection prompt. The [compatibility matrix](COMPATIBILITY.md) lists connection methods and available features. If the camera is recording or busy, finish the capture before opening playback. To continue interrupted downloads, reconnect to the same camera, refresh its catalogue, and open **Download queue**. Review any prompts to restart a transfer.

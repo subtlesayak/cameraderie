@@ -63,7 +63,12 @@ open class ImportedImagesActivity:CameraderieActivity() {
     private var actionSignal:android.os.CancellationSignal?=null
     private val selectionPayload=Any()
     private var records=emptyList<ImportHistoryEntry>()
-    private var showing=emptyList<ImportHistoryEntry>()
+    private data class MediaTile(val entry: ImportHistoryEntry, val fileCount: Int = 1)
+    private var filtered = emptyList<ImportHistoryEntry>()
+    private var showing = emptyList<MediaTile>()
+    private var companions = MediaCompanions(emptyList())
+    private var tilesSelecting = false
+    private var tilesFiltered: List<ImportHistoryEntry>? = null
     private val selected=linkedSetOf<String>()
     private var selecting=false
     private val pickingForProject by lazy { intent.getBooleanExtra(PICK_FOR_PROJECT, false) }
@@ -173,6 +178,7 @@ open class ImportedImagesActivity:CameraderieActivity() {
                 val rows=repository.list { !live(token) || Thread.currentThread().isInterrupted }
                 val entries = if (pickingForProject) rows.filter { ProjectMedia.from(it) != null } else rows
                 val originals = rows.associateBy { it.draft.id }
+                val importedCompanions = MediaCompanions(rows)
                 val shoots = runCatching { ProjectStore(applicationContext).use { it.libraryShoots() } }.getOrDefault(emptyList())
                 val names = shoots.associate { it.id to it.label }
                 val assignments = shoots.filter { it.importId != null }.groupBy { it.importId }
@@ -189,6 +195,8 @@ open class ImportedImagesActivity:CameraderieActivity() {
                 main.post {
                     if(!live(token))return@post
                     records = entries
+                    companions = importedCompanions
+                    tilesFiltered = null
                     facets = availableFacets
                     shootNames = names
                     unavailable.clear();selected.retainAll(records.map { it.draft.id }.toSet());loading=false;progress.visibility=View.GONE
@@ -208,9 +216,9 @@ open class ImportedImagesActivity:CameraderieActivity() {
         }
     }
     private fun applyFilter() {
-        showing = if (filters.count == 0) records else records.filter { filters.matches(facets.getValue(it.draft.id)) }
+        filtered = if (filters.count == 0) records else records.filter { filters.matches(facets.getValue(it.draft.id)) }
         val count = when {
-            filters.count > 0 -> "Showing ${showing.size} of ${records.size} imports"
+            filters.count > 0 -> "Showing ${filtered.size} of ${records.size} imports"
             records.size == 1 -> "1 saved import"
             else -> "${records.size} saved imports"
         }
@@ -220,10 +228,19 @@ open class ImportedImagesActivity:CameraderieActivity() {
             records.isEmpty() -> "No saved imports yet."
             else -> "No imports match this filter."
         }
-        empty.visibility=if(!loading && showing.isEmpty())View.VISIBLE else View.GONE
+        empty.visibility=if(!loading && filtered.isEmpty())View.VISIBLE else View.GONE
         emptyImport.visibility = if (!loading && records.isEmpty()) View.VISIBLE else View.GONE
-        adapter.notifyDataSetChanged();refreshSelection()
+        refreshSelection()
     }
+
+    private fun tiles(): List<MediaTile> {
+        if (selecting) return filtered.map { MediaTile(it) }
+        val byId = filtered.associateBy { it.draft.id }
+        return companions.groups(filtered.map { it.draft.id }).map { group ->
+            MediaTile(byId.getValue(group.first()), group.size)
+        }
+    }
+
     private fun columns():Int {
         val width=if(::recycler.isInitialized && recycler.width>0)(recycler.width/resources.displayMetrics.density).toInt() else (resources.configuration.screenWidthDp-32).coerceAtLeast(0)
         return SonyGalleryLayout.importedColumns(mode, width, resources.configuration.fontScale)
@@ -258,7 +275,13 @@ open class ImportedImagesActivity:CameraderieActivity() {
         }
         shareButton.isEnabled=!loading && !busy && selected.isNotEmpty() && selected.none { it in unavailable }
         clearButton.isEnabled=!busy && selected.isNotEmpty();layoutButton.isEnabled=!busy
-        adapter.notifyItemRangeChanged(0,showing.size,selectionPayload)
+        val nextTiles = if (tilesSelecting != selecting || tilesFiltered !== filtered) tiles() else showing
+        tilesSelecting = selecting
+        tilesFiltered = filtered
+        if (nextTiles != showing) {
+            showing = nextTiles
+            adapter.notifyDataSetChanged()
+        } else adapter.notifyItemRangeChanged(0,showing.size,selectionPayload)
     }
     private fun toggle(entry:ImportHistoryEntry) {
         if(loading || busy)return
@@ -300,6 +323,10 @@ open class ImportedImagesActivity:CameraderieActivity() {
                 detail?.dismiss()
                 startActivity(VideoEditorActivity.intent(this, entry.draft.id))
             }, 8)
+        }
+        val linked = companions.related(entry.draft.id)
+        if (linked.isNotEmpty()) {
+            ui.add(body, ui.action("Companion files (${linked.size})") { showCompanions(entry, linked) }, 8)
         }
         val availability=ui.text("Checking saved file…",UiKit.Type.small,secondary=true);ui.add(body,availability,4)
         val facts=ui.text("",UiKit.Type.body,bold=true);ui.add(body,facts,12)
@@ -373,6 +400,18 @@ open class ImportedImagesActivity:CameraderieActivity() {
             open.isEnabled=result.availability==ImportedMediaLoader.Availability.AVAILABLE;share.isEnabled=open.isEnabled
         }
     }
+    private fun showCompanions(entry: ImportHistoryEntry, linked: List<ImportHistoryEntry>) {
+        detail?.dismiss()
+        val names = linked.map { it.receipt?.displayName ?: it.draft.displayName }.toTypedArray()
+        val dialog = MaterialAlertDialogBuilder(this).setTitle("Companion files")
+            .setItems(names) { _, position -> details(linked[position]) }
+            .setNegativeButton("Back") { _, _ -> details(entry) }
+            .create()
+        detail = dialog
+        dialog.setOnDismissListener { if (detail === dialog) detail = null }
+        SonyScreenWindows.showMedia(dialog, this)
+    }
+
     private class MediaCard(context:android.content.Context):MaterialCardView(context) {
         override fun onInitializeAccessibilityNodeInfo(info:AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info);info.className=if(isCheckable)CheckBox::class.java.name else Button::class.java.name
@@ -394,6 +433,7 @@ open class ImportedImagesActivity:CameraderieActivity() {
         val caption: TextView?,
         val marker: SonySelectionMarker,
         val videoBadge: ImageView,
+        val companionCount: TextView,
     ) : RecyclerView.ViewHolder(card) {
         var request: Closeable? = null
         var binding = 0
@@ -448,6 +488,21 @@ open class ImportedImagesActivity:CameraderieActivity() {
                 marginStart = ui.dp(4)
                 bottomMargin = ui.dp(4)
             })
+            val companionCount = ui.text("", 12f, bold = true).apply {
+                setTextColor(android.graphics.Color.WHITE)
+                setPaddingRelative(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xD9000000.toInt())
+                    cornerRadius = ui.dp(8).toFloat()
+                }
+                visibility = View.GONE
+            }
+            box.addView(companionCount, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                marginEnd = ui.dp(4)
+                topMargin = ui.dp(4)
+            })
             val marker = SonySelectionMarker(this@ImportedImagesActivity).apply { visibility = View.GONE }
             box.addView(marker, FrameLayout.LayoutParams(ui.dp(28), ui.dp(28), Gravity.TOP or Gravity.END).apply {
                 marginEnd = ui.dp(4)
@@ -471,29 +526,33 @@ open class ImportedImagesActivity:CameraderieActivity() {
                 ui.add(body, words, if (compact) 2 else 8)
             }
             card.addView(body)
-            return Holder(card, image, placeholder, name, caption, marker, videoBadge)
+            return Holder(card, image, placeholder, name, caption, marker, videoBadge, companionCount)
         }
-        private fun bindState(holder:Holder,entry:ImportHistoryEntry) {
+        private fun bindState(holder: Holder, tile: MediaTile) {
+            val entry = tile.entry
             val id=entry.draft.id
+            val group = "${tile.fileCount} grouped files".takeIf { tile.fileCount > 1 }
+            holder.companionCount.text = "${tile.fileCount} files"
+            holder.companionCount.visibility = if (group != null && !selecting) View.VISIBLE else View.GONE
             holder.card.isCheckable=selecting;holder.card.isChecked=id in selected;holder.marker.visibility=if(selecting)View.VISIBLE else View.GONE;holder.marker.checked=id in selected
             holder.card.isEnabled=!loading && !busy
             holder.card.strokeWidth=if(id in selected)ui.dp(2) else 0;holder.card.strokeColor=ui.tone.accent;holder.card.setCardBackgroundColor(if(id in selected)ui.tone.container else ui.tone.surface)
             holder.name.setTextColor(if(id in selected)ui.tone.onContainer else ui.tone.text)
             holder.caption?.setTextColor(if(id in selected)ui.tone.onContainer else ui.tone.secondary)
-            holder.card.contentDescription="${entry.receipt?.displayName ?: entry.draft.displayName}, ${ImportedMediaLabels.destination(entry)}, ${ImportedMediaLabels.representation(entry)}, ${ImportedMediaLabels.captured(entry)}, ${ImportedMediaLabels.imported(entry)}"
+            holder.card.contentDescription="${entry.receipt?.displayName ?: entry.draft.displayName}, ${ImportedMediaLabels.destination(entry)}, ${ImportedMediaLabels.representation(entry)}, ${ImportedMediaLabels.captured(entry)}, ${ImportedMediaLabels.imported(entry)}" + group?.let { ", $it" }.orEmpty()
             holder.card.stateDescription=if(id in unavailable)"File unavailable" else if(selecting)if(id in selected)"Selected" else "Not selected" else "Open details"
         }
         override fun onBindViewHolder(holder:Holder,position:Int,payloads:MutableList<Any>) {
             if(payloads.isNotEmpty() && payloads.all { it===selectionPayload })bindState(holder,showing[position]) else super.onBindViewHolder(holder,position,payloads)
         }
         override fun onBindViewHolder(holder:Holder,position:Int) {
-            holder.request?.close();holder.request=null;val binding=++holder.binding;val entry=showing[position];val id=entry.draft.id
+            holder.request?.close();holder.request=null;val binding=++holder.binding;val tile=showing[position];val entry=tile.entry;val id=entry.draft.id
             holder.name.text = entry.receipt?.displayName ?: entry.draft.displayName
             holder.caption?.let { it.text = ImportedMediaLabels.tileSummary(entry) }
             holder.videoBadge.visibility = if (entry.receipt?.mime?.startsWith("video/") == true) View.VISIBLE else View.GONE
             holder.image.setImageDrawable(null);holder.placeholder.visibility=View.VISIBLE
             holder.placeholder.text=entry.receipt?.mime?.substringAfter('/')?.substringAfterLast('-')?.uppercase()?.take(6) ?: "FILE"
-            bindState(holder,entry)
+            bindState(holder,tile)
             holder.card.setOnClickListener { if(selecting)toggle(entry) else details(entry) }
             holder.card.setOnLongClickListener { if(!loading && !busy) { selecting=true;toggle(entry);refreshSelection() };true }
             holder.request=loader.load(entry) { result ->
@@ -503,7 +562,7 @@ open class ImportedImagesActivity:CameraderieActivity() {
                     unavailable.add(id);val changed=selected.remove(id);holder.card.stateDescription="File unavailable on this phone";holder.caption?.let { it.text = "${ImportedMediaLabels.destination(entry)}\nFile unavailable" };holder.placeholder.text="Unavailable"
                     if(changed)refreshSelection()
                 } else if(result.availability==ImportedMediaLoader.Availability.AVAILABLE) {
-                    unavailable.remove(id);bindState(holder,entry)
+                    unavailable.remove(id);bindState(holder,tile)
                 }
             }
         }
