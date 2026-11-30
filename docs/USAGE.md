@@ -70,9 +70,10 @@ Confirm the clip’s start time and check the overlap with the track. A positive
 
 ## Relink an existing library
 
-1. In OpenGrip, use **Imported Images → Export transfer for Cameraderie** to save a JSON transfer file.
+1. In OpenGrip, use **Export transfer for Cameraderie** to save a JSON transfer file. The action is under **Settings** in newer builds and **Imported Images** in earlier builds.
 2. Open **Relink OpenGrip library** in Cameraderie and select the file.
-3. Choose each folder that contains originals. Older phone album imports are typically in `DCIM/GripBridge`. Cameraderie links a receipt after the selected file’s name, size, and SHA-256 match.
-4. Select **Restore download queue** to bring over eligible entries. Authorize the same camera in Cameraderie and refresh its catalogue. Restored entries start from the beginning.
+3. Choose each folder containing the imported files. Older phone album imports are typically in `DCIM/GripBridge`. Cameraderie links a receipt when the selected file’s name, size, and SHA-256 match.
+4. If Cameraderie offers **Allow original media access**, grant it to retry the selected folder. Android can mask location metadata in photos, which changes the bytes used for checksum verification. [Android original-media access](https://developer.android.com/training/data-storage/shared/media#media-location-permission)
+5. Select **Restore download queue** to bring over eligible entries. Authorize the same camera in Cameraderie and refresh its catalogue. Restored entries start from the beginning.
 
 Check the linked files and receipts before retiring the previous library.

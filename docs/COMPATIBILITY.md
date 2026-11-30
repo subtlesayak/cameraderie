@@ -112,6 +112,16 @@ A separate Mac reference export used FFmpeg and VideoToolbox with the same origi
 
 The clip used for the wireless proxy test was also imported directly from the Action 6 and edited on the same Galaxy. Its camera metadata identified D-Log M. A 3802 × 2138 crop and a 0.591–3.365 s trim exported as a separate Main 10 HEVC file with BT.709 primaries, transfer and matrix, plus AAC audio. FFmpeg decoded both tracks and the original SHA-256 remained unchanged. [Direct camera test](#dji-osmo-action-6-hardware-test) · [DJI LUT download](https://www.dji.com/osmo-action-6/downloads)
 
+## Galaxy library transfer
+
+The Galaxy S24 FE transfer contained 150 verified receipts and 73 pending download entries. Cameraderie restored all 73 entries in a waiting state. Downloads start after the same camera is reconnected and authorized.
+
+The initial pass linked seven receipts from `DCIM/GripBridge`. Android had masked location metadata in some JPEGs, so their byte streams differed from the receipt checksums. On 26 November 2026, granting original media access and retrying linked 121 files in that folder. Two other folders each supplied one more match.
+
+An independent SHA-256 check found 123 distinct matching files across the selected folders. They accounted for 131 of the 150 receipts. Duplicate receipts for the same file produced one library item, and 19 receipts remained unmatched. The Library reopened after original media access was turned off. [Android original-media access](https://developer.android.com/training/data-storage/shared/media#media-location-permission)
+
+The Android 12 emulator retested this flow with a plain JPEG, a JPEG with location metadata, a changed file of the same size, and a duplicate receipt. Folder access linked the plain JPEG. The permission retry linked the tagged JPEG and left two completed receipts with exact SHA-256 matches. The three test files stayed byte-identical. Both linked images remained in Library after permission revocation and a restart. Restoring the same queue twice retained one waiting entry.
+
 ## Full media acceptance
 
 - On the Galaxy, browse an actual Action 6 proxy and import the corresponding original. Independently hash the camera original and the imported copy.
