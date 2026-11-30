@@ -34,6 +34,7 @@ internal object ResolvePackage {
 
     internal data class Media @JvmOverloads constructor(
         val rate: Rate, val durationMs: Long, val audio: Boolean, val startUs: Long = 0,
+        val timecode: SourceTimecode? = null,
     ) {
         companion object {
             fun inspect(video: VerifiedVideo): Media = inspect(video.file, video.durationMs)
@@ -66,7 +67,7 @@ internal object ResolvePackage {
                     val duration = format.getLong(MediaFormat.KEY_DURATION, 0).let { if (it > 0) it / 1_000 else fallbackDurationMs }
                     if (duration <= 0 || times.isEmpty()) throw IOException("Couldn’t read the clip’s complete timing.")
                     val audio = tracks.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                    return Media(rate, duration, audio, times.first())
+                    return Media(rate, duration, audio, times.first(), SourceTimecode.read(file, rate))
                 } finally { reader.release() }
             }
         }
@@ -109,6 +110,8 @@ internal object ResolvePackage {
         }
         val proxyUrl = proxyPath?.let { URI(null, null, it, null).toASCIIString() }
         val rate = media.rate
+        val sourceStart = media.timecode?.frame ?: 0L
+        val proxyTimecode = input.proxy?.let { SourceTimecode.read(it.file, rate) }
         val length = rate.frames(media.durationMs).coerceAtLeast(1)
         val first = rate.frames(input.edit.trim.startMs).coerceIn(0, length - 1)
         val last = rate.frames(input.edit.trim.endMs).coerceIn(first + 1, length)
@@ -209,7 +212,9 @@ internal object ResolvePackage {
                     zip.copyProxy(path, proxy, cancelled)
                     files.put(path, JSONObject().put("bytes", proxy.bytes).put("sha256", proxy.sha256))
                     clip.put("proxy", JSONObject().put("name", proxy.name).put("relativeUrl", cut.proxyUrl)
-                        .put("bytes", proxy.bytes).put("sha256", proxy.sha256))
+                        .put("bytes", proxy.bytes).put("sha256", proxy.sha256).apply {
+                            cut.proxyTimecode?.let { put("startTimecode", it.text) }
+                        })
                 }
                 input.edit.lut?.let {
                     val path = cut.folder + "look.cube"
@@ -268,7 +273,9 @@ internal object ResolvePackage {
         val source = input.source
         val reference = JSONObject().put("name", cut.filename).put("relativeUrl", cut.path)
             .put("importId", source.importId).put("bytes", source.bytes).put("sha256", source.sha256)
-            .putOpt("camera", source.camera)
+            .putOpt("camera", source.camera).apply {
+                cut.media.timecode?.let { put("startTimecode", it.text).put("startTimecodeFrame", it.frame) }
+            }
         val trim = input.edit.trim
         val range = JSONObject().put("startMs", trim.startMs).put("endMs", trim.endMs)
             .put("inFrame", cut.first).put("outFrame", cut.last).put("fps", cut.rate.fps)
@@ -299,9 +306,11 @@ internal object ResolvePackage {
                     .put("source_range", range(0.0, cut.frames.toDouble(), rate))
                 else {
                     fun reference(url: String) = typed("ExternalReference.1").put("name", cut.filename).put("metadata", JSONObject())
-                        .put("available_range", range(0.0, cut.length.toDouble(), rate)).put("target_url", url)
-                    val proxy = cut.proxyUrl
-                    val sourceRange = range(cut.first.toDouble(), cut.frames.toDouble(), rate)
+                        .put("available_range", range(cut.sourceStart.toDouble(), cut.length.toDouble(), rate))
+                        .put("target_url", url)
+                    // Both references must use the same source coordinate system.
+                    val proxy = cut.proxyUrl?.takeIf { cut.proxyTimecode == cut.media.timecode }
+                    val sourceRange = range((cut.sourceStart + cut.first).toDouble(), cut.frames.toDouble(), rate)
                     if (proxy == null) node("Clip.1", cut.filename).put("source_range", sourceRange)
                         .put("media_reference", reference(cut.path))
                     else node("Clip.2", cut.filename).put("source_range", sourceRange)
@@ -351,6 +360,12 @@ internal object ResolvePackage {
                         textTag("pathurl", cut.path)
                         rate(cut.rate)
                         textTag("duration", cut.length)
+                        cut.media.timecode?.let { timecode -> tag("timecode") {
+                            rate(cut.rate)
+                            textTag("string", timecode.text)
+                            textTag("frame", timecode.frame)
+                            textTag("displayformat", if (timecode.dropFrame) "DF" else "NDF")
+                        } }
                         tag("media") {
                             tag("video") { }
                             if (cut.media.audio) tag("audio") { }

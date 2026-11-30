@@ -50,6 +50,9 @@ internal object ProxyMedia {
             ClipInfo(frame.first, frame.second, duration, container)
         }
         val proxy = ResolvePackage.Media.inspect(file, info.duration)
+        if (source.timecode != null && proxy.timecode != null && source.timecode != proxy.timecode) {
+            throw IOException("Choose a proxy with the original’s starting timecode.")
+        }
         if (!compatible(source, proxy, original.width, original.height, info.width, info.height)) {
             throw IOException("Choose a full-length proxy that matches the original’s frame rate, framing, timing, and audio.")
         }

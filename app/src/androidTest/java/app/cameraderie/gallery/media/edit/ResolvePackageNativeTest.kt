@@ -146,8 +146,10 @@ class ResolvePackageNativeTest {
             val project = ResolvePackage.Project("Mountain pass", "project", "shoot")
             val source = ResolvePackage.Source("ride.MP4", "verified-import", 450_000, sourceHash, 3840, 2160, "Action 6")
             val origin = ProjectExportOrigin(project.id, project.shootId, source.importId, sourceHash)
+            val rate = ResolvePackage.Rate(24, true)
+            val timecode = checkNotNull(SourceTimecode.fromFrames(1_735_044, rate, false))
             val input = ResolvePackage.Input(source, Media3VideoEdit(TrimRange(489, 4500), null, null),
-                ResolvePackage.Media(ResolvePackage.Rate(24, true), 4504, true), origin, ride)
+                ResolvePackage.Media(rate, 4504, true, timecode = timecode), origin, ride)
             ResolvePackage.writeProject(file, project, sequenceOf(input))
             ZipFile(file).use { zip ->
                 val manifest = zip.getInputStream(checkNotNull(zip.getEntry("manifest.json"))).use { inputStream ->
@@ -155,6 +157,25 @@ class ResolvePackageNativeTest {
                 }
                 val markers = manifest.getJSONArray("timelineMarkers")
                 assertEquals(listOf(0L, 10L, 14L, 95L), List(markers.length(), markers::getLong))
+                val clip = manifest.getJSONArray("clips").getJSONObject(0)
+                assertEquals("20:04:53:12", clip.getJSONObject("source").getString("startTimecode"))
+                assertEquals(12L, clip.getJSONObject("trim").getLong("inFrame"))
+                val timeline = zip.getInputStream(checkNotNull(zip.getEntry("timeline.otio"))).use {
+                    JSONObject(it.reader(Charsets.UTF_8).readText())
+                }
+                val tracks = timeline.getJSONObject("tracks").getJSONArray("children")
+                for (index in 0 until tracks.length()) {
+                    val node = tracks.getJSONObject(index).getJSONArray("children").getJSONObject(0)
+                    val available = node.getJSONObject("media_reference").getJSONObject("available_range")
+                    val sourceRange = node.getJSONObject("source_range")
+                    assertEquals(1_735_044L, available.getJSONObject("start_time").getLong("value"))
+                    assertEquals(1_735_056L, sourceRange.getJSONObject("start_time").getLong("value"))
+                }
+                val xml = zip.getInputStream(checkNotNull(zip.getEntry("timeline.xml"))).use {
+                    it.reader(Charsets.UTF_8).readText()
+                }
+                check("<string>20:04:53:12</string><frame>1735044</frame><displayformat>NDF</displayformat>" in xml)
+                check("<in>12</in><out>108</out>" in xml)
             }
 
             val store = RideStore(context, sourceHash, 4523)

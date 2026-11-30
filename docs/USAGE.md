@@ -50,7 +50,7 @@ Open a verified original from **Library** and tap **Edit video**. Set the crop d
 
 1. Open a verified original from a shoot or Library and set the trim in the video editor. Choose **Save Resolve package** and save the ZIP to a location you can open on your computer.
 2. Unzip it. Put the original, with its exact filename, in a `media` folder beside the timeline files. Compare the source SHA-256 with `manifest.json` before relinking.
-3. Import `timeline.otio` in Resolve. `timeline.xml` is the Final Cut Pro 7 XML fallback. Relink to the original if Resolve prompts for media. Both timelines use frame-rounded versions of the cut and include source audio when present. The manifest also records the exact trim in milliseconds.
+3. Import `timeline.otio` in Resolve. `timeline.xml` is the Final Cut Pro 7 XML fallback. Relink to the original if Resolve prompts for media. Both timelines use frame-rounded versions of the cut and include source audio when present. Cameraderie preserves continuous MP4 source timecode when it can read it. The manifest also records the exact trim in milliseconds.
 4. Apply `look.cube` and the crop settings in the manifest when you want to reproduce the phone edit. If a ride is attached, the `ride` folder contains the original track and its saved alignment. Highlight markers inside the selected trim are placed on the exported timeline.
 
 When an attached GPX has a saved capture time and overlaps the cut, the package includes one `overlay-*.gpx` per continuous portion of the ride. The GPX applies the saved offset and uses the timeline’s frame-rounded trim. It includes timestamps, coordinates, and available elevation.
@@ -61,7 +61,7 @@ Open each overlay GPX in GPStitch and render a transparent MOV with **MOV (PNG)*
 
 Open the verified original in the editor and use **Manage Resolve proxy** to choose an MP4, MOV, or the matching DJI LRF. Choose a full-length proxy with the original’s timecode. Cameraderie checks frame rate, presentation start, frame count, framing, and audio presence. A DJI LRF also needs the same base filename as its original.
 
-The checked proxy is stored on the phone and included in both clip and project packages. The manifest records its path and SHA-256 under the associated original. OTIO includes the proxy as alternate media. In Resolve, use **Link Proxy Media** in the Media Pool to choose the file from the ZIP if you need to link it manually. [DJI LRF file guide](https://support.dji.com/help/content?customId=01700006938&spaceId=17) · [Resolve proxy media guide](https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_17_Reference_Manual.pdf#page=180)
+The checked proxy is stored on the phone and included in both clip and project packages. The manifest records its path and SHA-256 under the associated original. OTIO includes the proxy as alternate media when its starting timecode matches the original. When neither file has a readable timecode, both references start at zero. In Resolve, use **Link Proxy Media** in the Media Pool to choose the file from the ZIP if you need to link it manually. [DJI LRF file guide](https://support.dji.com/help/content?customId=01700006938&spaceId=17) · [Resolve proxy media guide](https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_17_Reference_Manual.pdf#page=180)
 
 ### Send selected project takes
 
