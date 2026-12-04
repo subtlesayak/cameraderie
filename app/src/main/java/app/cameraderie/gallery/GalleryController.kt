@@ -71,7 +71,7 @@ class GalleryController(private val service: GalleryService) {
     data class MediaState(val scope:String,val cameraName:String,val catalogue:GalleryMediaCatalog.Snapshot,
         val progress:List<GalleryListBatch.Progress>,val transfer:String,val percent:Int?,val importing:Boolean,val savedUri:String?,
         val captureArmed:Boolean,val activeQueueJob:String?,val changingMedia:Boolean,val favouritesStatus:String?,
-        val mediaRequestBusy:Boolean) {
+        val mediaRequestBusy:Boolean, val cameraKey:String) {
         val queueRunning get()=activeQueueJob!=null
     }
     val mediaState:MediaState? get() { serial();return activeRuntime?.takeIf { live(it) }?.mediaState() }
@@ -301,7 +301,7 @@ class GalleryController(private val service: GalleryService) {
         private var captureArmed=false
         @Volatile private var capture:GalleryListCapture?=null
         @Volatile private var captureAt=0L
-        fun mediaState()=MediaState(scope,cameraName,catalogue.snapshot,mediaProgress,transfer,percent,importing,savedUri,captureArmed,activeQueueId,changingMedia,favouritesStatus,session?.mediaBusy==true)
+        fun mediaState()=MediaState(scope,cameraName,catalogue.snapshot,mediaProgress,transfer,percent,importing,savedUri,captureArmed,activeQueueId,changingMedia,favouritesStatus,session?.mediaBusy==true,cameraKey)
         fun armMediaCapture():Boolean {
             if(service.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE==0 || importing || changingMedia || session?.ready!=true || session?.mediaBusy==true)return false
             captureArmed=true;return true

@@ -16,9 +16,11 @@ import androidx.appcompat.app.AppCompatActivity
 import app.cameraderie.sony.SonyScreenWindows
 import app.cameraderie.ui.UiKit
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.RangeSlider
 import java.io.Closeable
 import java.io.InterruptedIOException
 import java.util.Locale
+import kotlin.math.roundToLong
 
 /** Keeps transport, decoder preparation and seeking off the activity thread. */
 internal class GalleryClipPlayer(
@@ -27,6 +29,8 @@ internal class GalleryClipPlayer(
     name: String,
     private val source: GalleryClipDataSource,
     exportVideo:((GalleryVideoEdit)->Unit)?=null,
+    private val savedTrim: CameraClipTrim? = null,
+    private val saveDraft: ((CameraClipTrim) -> Boolean)? = null,
     dismissed: (GalleryClipPlayer) -> Unit
 ) : Closeable {
     private val main = Handler(Looper.getMainLooper())
@@ -54,6 +58,32 @@ internal class GalleryClipPlayer(
             atPlayhead { position -> export(GalleryVideoEdit.Frame(position)) }
         }.apply { isEnabled=false }
     }
+    private val trimLabel = ui.text("", UiKit.Type.small, secondary = true)
+    private val trim = saveDraft?.let {
+        RangeSlider(activity).apply {
+            contentDescription = "Trim start and end"
+            isEnabled = false
+            setLabelFormatter { trimClock(it.roundToLong()) }
+            addOnChangeListener { slider, value, fromUser ->
+                val handles = slider.values
+                if (handles.size == 2) trimLabel.text =
+                    "Start ${trimClock(handles.first().roundToLong())}    End ${trimClock(handles.last().roundToLong())}"
+                if (fromUser) worker.post {
+                    control {
+                        if (isPlaying) pause()
+                        seekTo(value.roundToLong().coerceAtMost(duration.toLong() - 1), MediaPlayer.SEEK_CLOSEST)
+                    }
+                }
+            }
+        }
+    }
+    private val saveTrim = saveDraft?.let { persist ->
+        ui.action("Save trim draft", primary = true) {
+            val range = trim?.values ?: return@action
+            val playbackDuration = seek.max.toLong()
+            saveTrimAction(range.first().roundToLong(), range.last().roundToLong(), playbackDuration, persist)
+        }.apply { isEnabled = false }
+    }
     private val body = ui.column().apply {
         setPadding(ui.dp(24),0,ui.dp(24),ui.dp(12))
         val viewport = FrameLayout(activity).apply {
@@ -67,8 +97,13 @@ internal class GalleryClipPlayer(
         ui.add(this,time)
         ui.add(this,toggle,8)
         saveFrame?.let { ui.add(this,it,8) }
-        ui.add(this,ui.text("To edit and export an MP4, import the original and open it in Library.",
-            UiKit.Type.small,secondary=true),8)
+        trim?.let { slider ->
+            ui.add(this, ui.text("Trim on the camera preview. Export uses the verified original.",
+                UiKit.Type.small, secondary = true), 12)
+            ui.add(this, trimLabel)
+            ui.add(this, slider)
+            saveTrim?.let { ui.add(this, it, 8) }
+        }
     }
     private val dialog = MaterialAlertDialogBuilder(activity).setTitle(name)
         .setView(ScrollView(activity).apply { addView(body) })
@@ -141,10 +176,12 @@ internal class GalleryClipPlayer(
                 if(!closed && player === clip) {
                     if (!checkSource()) return@setOnPreparedListener
                     prepared = true
+                    val clipDuration = clip.duration
                     main.post {
                         if(!closed) {
                             status.text = "Recorded camera proxy"
                             toggle.isEnabled = true
+                            if (clipDuration > 0) configureTrim(clipDuration)
                         }
                     }
                     worker.post(ticker)
@@ -166,6 +203,44 @@ internal class GalleryClipPlayer(
             clip.prepareAsync()
         } catch(_: Exception) {
             if (checkSource()) failed()
+        }
+    }
+
+    private fun configureTrim(duration: Int) {
+        val slider = trim ?: return
+        val length = duration.toFloat()
+        val end = (savedTrim?.endMs?.toFloat() ?: length).coerceIn(1f, length)
+        val start = (savedTrim?.startMs?.toFloat() ?: 0f).coerceIn(0f, end - 1f)
+        seek.max = duration
+        slider.valueTo = length
+        slider.setMinSeparationValue(1f)
+        slider.setValues(start, end)
+        slider.isEnabled = true
+        saveTrim?.isEnabled = true
+    }
+
+    private fun saveTrimAction(start: Long, end: Long, duration: Long, persist: (CameraClipTrim) -> Boolean) {
+        saveTrim?.isEnabled = false
+        trim?.isEnabled = false
+        status.text = "Checking preview timing…"
+        worker.post {
+            if (closed || !prepared || !checkSource()) return@post
+            val draft = runCatching {
+                player?.let { if (it.isPlaying) it.pause() }
+                CameraClipTrim.inspect(source, start, end, duration)
+            }.getOrNull()
+            if (!checkSource()) return@post
+            main.post {
+                if (!closed) {
+                    if (draft != null && persist(draft)) close()
+                    else {
+                        status.text = if (draft == null) "Couldn’t read the preview timing."
+                            else "Couldn’t save the trim draft."
+                        trim?.isEnabled = true
+                        saveTrim?.isEnabled = true
+                    }
+                }
+            }
         }
     }
 
@@ -217,6 +292,8 @@ internal class GalleryClipPlayer(
                 toggle.isEnabled = false
                 seek.isEnabled = false
                 saveFrame?.isEnabled=false
+                trim?.isEnabled = false
+                saveTrim?.isEnabled = false
             }
         }
     }
@@ -238,6 +315,9 @@ internal class GalleryClipPlayer(
         }
         if(dialog.isShowing) dialog.dismiss()
     }
+
+    private fun trimClock(milliseconds: Long) = String.format(Locale.getDefault(), "%d:%02d.%03d",
+        milliseconds / 60_000, milliseconds / 1000 % 60, milliseconds % 1000)
 
     private fun positionLabel(position: Int,duration: Int) = "${clock(position)} / ${clock(duration)}"
     private fun clock(milliseconds: Int): String {

@@ -11,6 +11,8 @@ class NativeChecks:Instrumentation() {
     internal var exportResumeImportId: String? = null
         private set
     private var gallerySeekProbe = false
+    internal var galleryDraftProbe = false
+        private set
     internal var galleryRenderedSeek = false
         private set
     override fun onCreate(arguments:Bundle?) {
@@ -19,7 +21,8 @@ class NativeChecks:Instrumentation() {
         exportResumeProbe = arguments?.getString("exportResumeProbe")?.takeUnless { it == "false" }
         exportResumeImportId = arguments?.getString("exportResumeImportId")
         galleryRenderedSeek = arguments?.getString("gallerySeekProbe") == "render"
-        gallerySeekProbe = galleryRenderedSeek || arguments?.getString("gallerySeekProbe") == "true"
+        galleryDraftProbe = arguments?.getString("gallerySeekProbe") == "draft"
+        gallerySeekProbe = galleryRenderedSeek || galleryDraftProbe || arguments?.getString("gallerySeekProbe") == "true"
         start()
     }
     @Volatile var importedImagesFactory:(()->android.app.Activity)?=null

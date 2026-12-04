@@ -11,6 +11,7 @@ import app.cameraderie.GalleryService
 import app.cameraderie.R
 import app.cameraderie.gallery.GalleryConnectFlow
 import app.cameraderie.gallery.GalleryController
+import app.cameraderie.gallery.media.edit.VideoEditorActivity
 import app.cameraderie.sony.*
 import app.cameraderie.ui.UiKit
 import app.cameraderie.ui.RoundedMediaImageView
@@ -78,6 +79,7 @@ class GalleryMediaActivity:CameraderieActivity() {
     private var dialog:Dialog?=null
     private var detailTask:Closeable?=null
     private var clipPlayer:GalleryClipPlayer?=null
+    private val drafts by lazy { CameraClipDrafts(this) }
     private var queueDialog:GalleryQueueDialog?=null
     private var openQueueOnBind=false
     private var uiActive=false
@@ -136,6 +138,7 @@ class GalleryMediaActivity:CameraderieActivity() {
                 setOnMenuItemClickListener { capturePrompt();true }
             }
             menu.add("Storage").setOnMenuItemClickListener { storagePicker();true }
+            menu.add("Camera edit drafts").setOnMenuItemClickListener { showDrafts();true }
             menu.add("Download queue").setOnMenuItemClickListener { showQueue();true }
             menu.add("Library").setOnMenuItemClickListener { startActivity(Intent(this@GalleryMediaActivity,app.cameraderie.gallery.media.history.ImportedImagesActivity::class.java));true }
             menu.add("Exit camera session").setOnMenuItemClickListener { service?.closeCameraGallery();render();true }
@@ -317,22 +320,11 @@ class GalleryMediaActivity:CameraderieActivity() {
         }
         if(GalleryHttpMedia.supportsProxy(item.media) && current.galleryMediaState?.catalogue?.complete==true) {
             ui.add(body,ui.action("Preview recording") {
-                val source=current.galleryClip(item)
-                if(source==null) {
-                    Toast.makeText(this,"Reconnect the camera and reload its library to preview this clip.",Toast.LENGTH_LONG).show()
-                } else {
-                    dialog?.dismiss()
-                    clipPlayer?.close()
-                    val export:((GalleryVideoEdit)->Unit)?=if(GalleryFrameExporter.supports(item.media)) { edit ->
-                        if(current.exportGalleryVideo(item,edit)) clipPlayer?.close()
-                        else Toast.makeText(this,"Reconnect the camera and reload its library to export from the original.",Toast.LENGTH_LONG).show()
-                        render()
-                    } else null
-                    clipPlayer=GalleryClipPlayer(this,ui,item.media.name,source,export) { player ->
-                        if(clipPlayer===player)clipPlayer=null
-                    }
-                }
+                openCameraClip(item, trimming = false)
             },8)
+            if (GalleryOriginalImporter.supports(item.media)) {
+                ui.add(body, ui.action("Edit camera clip") { openCameraClip(item, trimming = true) }, 8)
+            }
         }
         if(current.galleryMediaState?.catalogue?.complete==true) {
             item.media.favourite?.let { marked ->
@@ -380,6 +372,124 @@ class GalleryMediaActivity:CameraderieActivity() {
             if(dialog===opened && opened.isShowing && bitmap!=null)image.setImageBitmap(bitmap)
         } }
     }
+    private fun openCameraClip(item: GalleryMediaCatalog.Located, trimming: Boolean) {
+        val current = service ?: return
+        val camera = current.galleryMediaState?.cameraKey ?: return
+        val preview = current.galleryClip(item)
+        if (preview == null) {
+            notifyDraft("Reconnect and refresh the camera gallery to preview this clip.")
+            return
+        }
+        dialog?.dismiss()
+        clipPlayer?.close()
+        val source = GalleryDownloadQueue.source(item.media)
+        val previous = if (trimming) drafts.find("$camera/${source.identity}") else null
+        val saveDraft: ((CameraClipTrim) -> Boolean)? = if (trimming) { trim ->
+            val draft = previous?.copy(trim = trim) ?: CameraClipDraft(camera, source, trim)
+            val saved = drafts.save(draft)
+            if (saved) main.post { if (uiActive) showDraft(draft) }
+            saved
+        } else null
+        val exportFrame: ((GalleryVideoEdit) -> Unit)? = if (!trimming && GalleryFrameExporter.supports(item.media)) { edit ->
+            if (current.exportGalleryVideo(item, edit)) clipPlayer?.close()
+            else notifyDraft("Refresh the camera gallery before saving a full-resolution frame.")
+            render()
+        } else null
+        clipPlayer = GalleryClipPlayer(this, ui, item.media.name, preview, exportFrame, previous?.trim, saveDraft) { player ->
+            if (clipPlayer === player) clipPlayer = null
+        }
+    }
+
+    private fun showDrafts() {
+        val saved = drafts.list()
+        if (saved.isEmpty()) {
+            notifyDraft("Open a video in Camera Gallery and choose Edit camera clip to start a draft.")
+            return
+        }
+        val labels = saved.map { "${it.source.name} · ${draftStorage(it)}" }.toTypedArray()
+        val picker = MaterialAlertDialogBuilder(this).setTitle("Camera edit drafts")
+            .setItems(labels) { _, index -> showDraft(saved[index]) }.setNegativeButton("Close", null).create()
+        dialog?.dismiss()
+        dialog = picker
+        SonyScreenWindows.showMedia(picker, this)
+    }
+
+    private fun showDraft(draft: CameraClipDraft) {
+        val queue = GalleryQueueJournal.get(this).snapshot(draft.camera)
+        val job = queue.firstOrNull { it.id == draft.jobId && draft.matches(it) }
+        val importId = draft.importId ?: job?.takeIf { it.state == GalleryDownloadQueue.State.COMPLETE }?.attempt
+        val item = service?.galleryMediaState?.takeIf { it.cameraKey == draft.camera && it.catalogue.complete }
+            ?.catalogue?.entries?.singleOrNull { GalleryDownloadQueue.source(it.media) == draft.source }
+        val actions = buildList<Pair<String, () -> Unit>> {
+            if (importId != null) add("Open verified original" to {
+                val verifiedDraft = draft.copy(importId = importId)
+                if (drafts.save(verifiedDraft)) {
+                    startActivity(VideoEditorActivity.cameraDraftIntent(this@GalleryMediaActivity, importId, draft.key))
+                } else notifyDraft("Couldn’t save the draft before opening the editor.")
+            })
+            else if (job?.state?.pending == true) add("Open download queue" to { showQueue() })
+            else if (item != null) add("Download original" to { downloadDraft(draft, item) })
+            if (item != null) add("Adjust trim on preview" to { openCameraClip(item, trimming = true) })
+            add("Remove draft" to {
+                if (drafts.remove(draft)) notifyDraft("Trim draft removed.")
+                else notifyDraft("Couldn’t remove this draft.")
+            })
+        }
+        val message = when {
+            importId != null -> "Original downloaded. Open it to verify the clip and continue editing."
+            job?.state?.pending == true -> "Original download is in the queue."
+            item == null -> "Draft saved. Reconnect this camera and refresh the gallery to download the original."
+            else -> "Draft saved. Download the original to continue editing or export."
+        }
+        val body = ui.column().apply { setPadding(ui.dp(24), 0, ui.dp(24), ui.dp(16)) }
+        ui.add(body, ui.text("${draftStorage(draft)}\n$message", secondary = true))
+        val details = MaterialAlertDialogBuilder(this).setTitle(draft.source.name)
+            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton("Close", null).create()
+        actions.forEachIndexed { index, (label, run) ->
+            ui.add(body, ui.action(label, primary = index == 0 && label != "Remove draft") {
+                details.dismiss()
+                run()
+            }, 8)
+        }
+        dialog?.dismiss()
+        dialog = details
+        SonyScreenWindows.showMedia(details, this)
+    }
+
+    private fun downloadDraft(draft: CameraClipDraft, item: GalleryMediaCatalog.Located) {
+        val current = service ?: return
+        if (current.galleryMediaState?.cameraKey != draft.camera || GalleryDownloadQueue.source(item.media) != draft.source) {
+            notifyDraft("Refresh the matching camera gallery to download this original.")
+            return
+        }
+        val queue = GalleryQueueJournal.get(this)
+        val existing = queue.snapshot(draft.camera).lastOrNull {
+            draft.matches(it) && (it.state.pending || it.state == GalleryDownloadQueue.State.COMPLETE)
+        }
+        val job = existing ?: runCatching {
+            if (current.enqueueGalleryOriginals(listOf(item)) == null) return@runCatching null
+            queue.snapshot(draft.camera).lastOrNull { draft.matches(it) && it.state.pending }
+        }.getOrNull()
+        if (job == null || !drafts.save(draft.copy(jobId = job.id))) {
+            notifyDraft("Couldn’t link the original download to the saved draft.")
+            return
+        }
+        if (job.state == GalleryDownloadQueue.State.COMPLETE) {
+            showDraft(draft.copy(jobId = job.id))
+        } else {
+            val pending = queue.snapshot(draft.camera).filter { it.state.pending }
+            if (pending.singleOrNull()?.id == job.id && job.state in setOf(
+                    GalleryDownloadQueue.State.WAITING, GalleryDownloadQueue.State.RESUME,
+                )) current.startGalleryQueue()
+            showQueue()
+        }
+    }
+
+    private fun draftStorage(draft: CameraClipDraft) =
+        if (draft.source.store.name == "SD") "SD card" else "Internal storage"
+
+    private fun notifyDraft(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
     private fun confirmCameraDelete(item:GalleryMediaCatalog.Located) {
         val store=if(item.media.key.store.name=="SD")"SD card" else "Internal storage"
         dialog?.dismiss()

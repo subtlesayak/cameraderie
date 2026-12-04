@@ -56,6 +56,13 @@ Open the **Projects** menu, choose **Restore backup**, and select a project or s
 
 You can also unzip the archive on a computer. The `manifest.json` lists their names, paths, SHA-256 hashes, and shoot assignments. The archive contains assigned Library files. Saved editor cuts, private proxy and telemetry attachments, and exports that haven’t been added to the project are stored separately.
 
+## Start a trim in Camera Gallery
+
+1. Open a supported video in **Camera Gallery** and choose **Edit camera clip**. Drag the start and end handles on the camera proxy, then choose **Save trim draft**. The draft stays on the phone if the camera disconnects.
+2. Choose **Download original** when the camera is available. Cameraderie uses the download queue to retrieve and verify the matching file. You can reopen the draft from **Camera edit drafts** in the Gallery menu.
+3. After the download, choose **Open verified original**. The editor restores the trim when the preview timing and framing match. If it asks you to set the trim again, adjust the handles on the original.
+4. Select **Video format** and tap **Export MP4**. For Action 6 D-Log M clips, use **Find LUT** to select the camera’s Rec.709 conversion before exporting. The export appears in Library as a separate MP4.
+
 ## Edit a video
 
 Open a verified original from **Library** and tap **Edit video**. Set the crop directly in the preview and drag the two trim handles to choose the range. Use **Find LUT** to choose a `.cube` file and **Video format** to select the encoder. The app shows Main 10 availability for the device and source. **Export MP4** publishes a separate file. When a compatible checkpoint is available, **Resume export** continues it. You can start a fresh export if the checkpoint fails verification.

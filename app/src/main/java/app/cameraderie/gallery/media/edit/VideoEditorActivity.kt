@@ -34,6 +34,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
 import app.cameraderie.R
+import app.cameraderie.gallery.media.CameraClipDrafts
 import app.cameraderie.gallery.media.GalleryFrameExporter
 import app.cameraderie.telemetry.TelemetryActivity
 import app.cameraderie.gallery.media.DocumentFolder
@@ -121,6 +122,7 @@ class VideoEditorActivity : CameraderieActivity() {
     private data class LoadedVideo(
         val video: VerifiedVideo, val main10: Boolean, val checkpoints: VideoExportCheckpoints,
         val hasCheckpoint: Boolean, val projectCut: Result<Media3VideoEdit?>,
+        val cameraTrim: FloatArray?, val hasCameraDraft: Boolean,
     )
 
     private val lutPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -183,18 +185,24 @@ class VideoEditorActivity : CameraderieActivity() {
                 val cut = runCatching {
                     projectOrigin(video)?.let { ProjectCutStore(noBackupFilesDir).read(it, video) }
                 }
-                LoadedVideo(video, main10, store, store.exists(), cut)
+                val cameraDraft = intent.getStringExtra(CAMERA_DRAFT)
+                val cameraTrim = cameraDraft?.let { key ->
+                    CameraClipDrafts(this).find(key)?.takeIf { draft ->
+                        draft.importId == id && draft.source.bytes == video.entry.draft.expectedBytes
+                    }?.let { draft -> runCatching { draft.trim.matchOriginal(video) }.getOrNull() }
+                }
+                LoadedVideo(video, main10, store, store.exists(), cut, cameraTrim, cameraDraft != null)
             }
             if (loaded.isFailure) scratch?.close()
             deliver {
-                loaded.fold(onSuccess = { (video, main10, saved, savedCheckpoint, projectCut) ->
+                loaded.fold(onSuccess = { (video, main10, saved, savedCheckpoint, projectCut, cameraTrim, hasCameraDraft) ->
                     original = video
                     checkpoints = saved
                     hasCheckpoint = savedCheckpoint
                     val edit = projectCut.getOrNull()
                     val firstOpen = pendingSliders == null
                     val savedTrim = edit?.trim?.let { floatArrayOf(it.startMs.toFloat(), it.endMs.toFloat()) }
-                    configureTrim(video, pendingSliders ?: savedTrim)
+                    configureTrim(video, pendingSliders ?: savedTrim ?: cameraTrim)
                     if (firstOpen && edit != null) {
                         crop = edit.crop?.let { frame ->
                             CropSelection((frame.left + 1) / 2, (1 - frame.top) / 2,
@@ -219,6 +227,8 @@ class VideoEditorActivity : CameraderieActivity() {
                         hasCheckpoint -> "Resume export uses the saved trim, crop, LUT and video format."
                         interruptedExport -> "Export interrupted. Export again when you’re ready."
                         projectCut.isFailure -> "Couldn’t restore the saved project cut."
+                        firstOpen && hasCameraDraft && cameraTrim == null ->
+                            "Preview timing or framing could not be matched. Set the trim using this verified original."
                         else -> ""
                     })
                     interruptedExport = false
@@ -567,7 +577,7 @@ class VideoEditorActivity : CameraderieActivity() {
     private fun updateLut() {
         val video = original ?: return
         val guide = video.lutGuide
-        val identity = listOfNotNull(guide.camera,guide.profile).joinToString(" · ")
+        val identity = listOfNotNull(guide.camera,guide.profileLabel).joinToString(" · ")
         lutInfo.text = when {
             !video.acceptsRec709Lut -> "${guide.recommendation}\nApplying LUTs requires SDR footage in Rec.709."
             lut != null -> lutName?.let { "Selected: $it" } ?: "LUT selected"
@@ -587,6 +597,17 @@ class VideoEditorActivity : CameraderieActivity() {
             .setNegativeButton("Cancel",null).create()
         ui.row(choices,ui.action("Choose folder",primary=true) { finder.dismiss();openLutPicker(folder=true) },
             ui.action("Browse file") { finder.dismiss();openLutPicker(folder=false) })
+        guide.vendorLutPage?.let { page ->
+            ui.add(choices, ui.action("Open DJI LUT downloads") {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
+                    finder.dismiss()
+                } catch (_: ActivityNotFoundException) {
+                    setState(State.READY, "A browser is required to open DJI’s downloads.")
+                    finder.dismiss()
+                }
+            }, 8)
+        }
         SonyScreenWindows.showMedia(finder,this)
     }
 
@@ -1026,6 +1047,7 @@ class VideoEditorActivity : CameraderieActivity() {
         private const val TAG = "CameraderieVideoEditor"
         private const val IMPORT_ID = "import-id"
         private const val PROJECT_ID = "edit-project-id"
+        private const val CAMERA_DRAFT = "camera-edit-draft"
         private const val SLIDER_VALUES = "slider-values"
         private const val CROP_BOX = "crop-box"
         private const val CROP_ACTIVE = "crop-active"
@@ -1039,5 +1061,8 @@ class VideoEditorActivity : CameraderieActivity() {
 
         internal fun intent(context: Context, id: String, projectId: String? = null) =
             Intent(context, VideoEditorActivity::class.java).putExtra(IMPORT_ID, id).putExtra(PROJECT_ID, projectId)
+
+        internal fun cameraDraftIntent(context: Context, id: String, key: String) =
+            intent(context, id).putExtra(CAMERA_DRAFT, key)
     }
 }

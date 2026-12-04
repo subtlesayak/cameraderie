@@ -8,7 +8,11 @@ internal class CameraMetadataProto(private val data: ByteArray) {
 
     fun number(field: Int): Long? = find(field, 0)?.number
 
-    private fun find(field: Int, kind: Int): Field? {
+    /** Reject a malformed message or contradictory repeats when interpreting a profile. */
+    fun consistentNumber(field: Int): Long? = find(field, 0, consistent = true)?.number
+
+    private fun find(field: Int, kind: Int, consistent: Boolean = false): Field? {
+        var match: Field? = null
         var offset = 0
         fun varint(): Long? {
             var value = 0L
@@ -34,9 +38,14 @@ internal class CameraMetadataProto(private val data: ByteArray) {
             }
             if (size !in 0..(data.size - offset).toLong()) return null
             val end = offset + size.toInt()
-            if (wire == kind && tag ushr 3 == field.toLong()) return Field(offset, end, number)
+            if (wire == kind && tag ushr 3 == field.toLong()) {
+                val found = Field(offset, end, number)
+                if (!consistent) return found
+                if (match != null && match.number != found.number) return null
+                match = found
+            }
             offset = end
         }
-        return null
+        return match
     }
 }

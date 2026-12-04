@@ -43,32 +43,40 @@ internal object ResolvePackage {
                 val reader = MediaExtractor()
                 try {
                     reader.setDataSource(file.path)
-                    val tracks = (0 until reader.trackCount).map(reader::getTrackFormat)
-                    val videoTrack = tracks.indexOfFirst { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-                    check(videoTrack >= 0)
-                    reader.selectTrack(videoTrack)
-                    val times = buildList {
-                        repeat(120) {
-                            val sample = reader.sampleTime
-                            if (sample < 0) return@buildList
-                            add(sample)
-                            if (!reader.advance()) return@buildList
-                        }
-                    }.distinct().sorted()
-                    val steps = times.zipWithNext { first, next -> next - first }.sorted()
-                    val measured = steps.getOrNull(steps.size / 2)?.let { 1_000_000.0 / it }
-                    val format = tracks[videoTrack]
-                    val reported = format.getNumber(MediaFormat.KEY_FRAME_RATE, 0).toDouble()
-                    val nominal = measured?.takeIf { it in 1.0..240.1 }
-                        ?: reported.takeIf { it in 1.0..240.1 }
-                        ?: throw IOException("Couldn’t determine a timeline frame rate for this video.")
-                    val rates = (1..240).map(::Rate) + listOf(24, 30, 48, 60, 120, 240).map { Rate(it, true) }
-                    val rate = rates.minBy { abs(it.fps - nominal) }
-                    val duration = format.getLong(MediaFormat.KEY_DURATION, 0).let { if (it > 0) it / 1_000 else fallbackDurationMs }
-                    if (duration <= 0 || times.isEmpty()) throw IOException("Couldn’t read the clip’s complete timing.")
-                    val audio = tracks.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                    return Media(rate, duration, audio, times.first(), SourceTimecode.read(file, rate))
+                    val timing = inspect(reader, videoTrack(reader), fallbackDurationMs)
+                    return timing.copy(timecode = SourceTimecode.read(file, timing.rate))
                 } finally { reader.release() }
+            }
+
+            fun videoTrack(reader: MediaExtractor): Int =
+                (0 until reader.trackCount).firstOrNull {
+                    reader.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                } ?: throw IOException("No video track is available.")
+
+            fun inspect(reader: MediaExtractor, videoTrack: Int, fallbackDurationMs: Long): Media {
+                val tracks = (0 until reader.trackCount).map(reader::getTrackFormat)
+                reader.selectTrack(videoTrack)
+                val times = buildList {
+                    repeat(120) {
+                        val sample = reader.sampleTime
+                        if (sample < 0) return@buildList
+                        add(sample)
+                        if (!reader.advance()) return@buildList
+                    }
+                }.distinct().sorted()
+                val steps = times.zipWithNext { first, next -> next - first }.sorted()
+                val measured = steps.getOrNull(steps.size / 2)?.let { 1_000_000.0 / it }
+                val format = tracks[videoTrack]
+                val reported = format.getNumber(MediaFormat.KEY_FRAME_RATE, 0).toDouble()
+                val nominal = measured?.takeIf { it in 1.0..240.1 }
+                    ?: reported.takeIf { it in 1.0..240.1 }
+                    ?: throw IOException("Couldn’t determine a timeline frame rate for this video.")
+                val rates = (1..240).map(::Rate) + listOf(24, 30, 48, 60, 120, 240).map { Rate(it, true) }
+                val rate = rates.minBy { abs(it.fps - nominal) }
+                val duration = format.getLong(MediaFormat.KEY_DURATION, 0).let { if (it > 0) it / 1_000 else fallbackDurationMs }
+                if (duration <= 0 || times.isEmpty()) throw IOException("Couldn’t read the clip’s complete timing.")
+                val audio = tracks.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                return Media(rate, duration, audio, times.first())
             }
         }
     }

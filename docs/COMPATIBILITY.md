@@ -112,6 +112,19 @@ A separate Mac reference export used FFmpeg and VideoToolbox with the same origi
 
 The clip used for the wireless proxy test was also imported directly from the Action 6 and edited on the same Galaxy. Its camera metadata identified D-Log M. A 3802 × 2138 crop and a 0.591–3.365 s trim exported as a separate Main 10 HEVC file with BT.709 primaries, transfer and matrix, plus AAC audio. FFmpeg decoded both tracks and the original SHA-256 remained unchanged. [Direct camera test](#dji-osmo-action-6-hardware-test) · [DJI LUT download](https://www.dji.com/osmo-action-6/downloads)
 
+### Galaxy trim and export tests
+
+On 4 December 2026, Cameraderie used the same previously imported Osmo Action 6 D-Log M clip for both exports on a Galaxy S24 FE. The test set the editor’s trim handles to **0.800–2.800 s** and used **Export MP4**.
+
+| Export | Verified result |
+| --- | --- |
+| H.264 · 8-bit | 3840 × 2160 H.264 MP4 with AAC audio. |
+| HEVC · 10-bit Rec.709 | 3840 × 2160 HEVC Main 10 MP4 with BT.709 primaries, transfer and matrix, and AAC audio. The editor applied DJI’s Action 6 D-Log M to Rec.709 LUT. |
+
+Both files measured 2.036 s and decoded fully with FFmpeg. Each export had its own filename and verified receipt. An independent SHA-256 readback of the saved Action 6 original matched before and after both exports. [DJI Action 6 LUT](https://www.dji.com/osmo-action-6/downloads)
+
+The camera-album draft handoff passed on an Android 12 emulator using separate proxy and original fixtures. The two Galaxy exports used the original already on the phone. The full camera-album workflow, live view, and Wi-Fi reconnect after an interruption still need a physical Action 6 test.
+
 ## Galaxy library transfer
 
 The Galaxy S24 FE transfer contained 150 verified receipts and 73 pending download entries. Cameraderie restored all 73 entries in a waiting state. Downloads start after the same camera is reconnected and authorized.

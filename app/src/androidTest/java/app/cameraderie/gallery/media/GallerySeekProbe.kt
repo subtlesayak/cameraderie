@@ -8,6 +8,7 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaParser
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,23 +26,31 @@ import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
 import app.cameraderie.MainActivity
 import app.cameraderie.NativeChecks
+import app.cameraderie.gallery.media.edit.VideoEditorActivity
+import app.cameraderie.gallery.media.history.ImportHistoryDraft
+import app.cameraderie.gallery.media.history.ImportHistoryRepository
+import app.cameraderie.gallery.media.history.ImportProvenance
 import app.cameraderie.gallery.protocol.GalleryCameraEvidence
 import app.cameraderie.gallery.protocol.GalleryMediaPage
 import app.cameraderie.ui.UiKit
+import com.google.android.material.slider.RangeSlider
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** Opt-in measurement using the real proxy data source and a synthetic, in-memory HTTP response. */
 class GallerySeekProbe {
     @Test fun measureSeekFallback() {
         val context = NativeChecks.instance.targetContext
+        if (NativeChecks.instance.galleryDraftProbe) return verifyDraft()
         require(context.packageName == "app.cameraderie.r8probe.seek")
         val fixture = File(context.cacheDir, "gallery-seek/fixture.mp4")
         require(fixture.length() in 1..32L * 1024 * 1024)
@@ -74,6 +83,87 @@ class GallerySeekProbe {
                         frame.recycle()
                     }
                 }
+            }
+        }
+    }
+
+    private fun verifyDraft() {
+        val instrument = NativeChecks.instance
+        val context = instrument.targetContext
+        val fixtures = File(context.cacheDir, "gallery-draft")
+        val proxyFile = File(fixtures, "proxy.mp4")
+        val original = File(fixtures, "original.mp4")
+        require(proxyFile.length() in 1..2_000_000 && original.length() in 1..5_000_000)
+        val launchFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+        val host = instrument.startActivitySync(Intent(context, MainActivity::class.java).addFlags(launchFlags)) as AppCompatActivity
+        val proxy = Proxy(proxyFile.readBytes())
+        val token = UUID.randomUUID().toString()
+        val name = "Cameraderie-draft-probe-$token.mp4"
+        val drafts = CameraClipDrafts(context)
+        val store = ImportHistoryRepository.get(context)
+        val saved = AtomicReference<CameraClipDraft>()
+        val latch = CountDownLatch(1)
+        var editor: VideoEditorActivity? = null
+        var player: GalleryClipPlayer? = null
+        try {
+            instrument.runOnMainSync {
+                player = GalleryClipPlayer(host, UiKit(host), name, proxy.source, saveDraft = { trim ->
+                    val source = GalleryDownloadQueue.Source(token, name, original.length(), GalleryCameraEvidence.Store.INTERNAL)
+                    val draft = CameraClipDraft(token, source, trim, importId = token)
+                    check(drafts.save(draft))
+                    saved.set(draft)
+                    latch.countDown()
+                    true
+                }) {}
+            }
+            val slider = awaitView<RangeSlider> { it.contentDescription == "Trim start and end" && it.isEnabled }
+            val save = awaitView<Button> { it.text.toString() == "Save trim draft" && it.isEnabled }
+            instrument.runOnMainSync {
+                slider.setValues(500f, 1500f)
+                check(save.performClick())
+            }
+            check(latch.await(12, TimeUnit.SECONDS)) { "The proxy player could not save the trim draft." }
+            val draft = checkNotNull(CameraClipDrafts(context).find(checkNotNull(saved.get()).key))
+            check(draft.trim.startMs == 500L && draft.trim.endMs == 1500L)
+            val item = MediaImportTransaction.Item(token, name, original.length())
+            val imported = GalleryDerivedMedia.publish(context, original, item, { false }, { uri ->
+                ImportHistoryDraft(token, uri, name, original.length(), System.currentTimeMillis(), ImportProvenance.DOCUMENT_BYTES)
+            }, {})
+            check(imported.completed == listOf(token))
+            val originalEntry = checkNotNull(store.store.find(token))
+            check(store.local.verify(originalEntry) { false })
+            val editorIntent = VideoEditorActivity.cameraDraftIntent(context, token, draft.key).addFlags(launchFlags)
+            editor = instrument.startActivitySync(editorIntent) as VideoEditorActivity
+            val export = awaitView<Button> { it.text.toString() == "Export MP4" && it.isEnabled }
+            val editorTrim = awaitView<RangeSlider> { it !== slider && it.isEnabled }
+            instrument.runOnMainSync {
+                check(editorTrim.values == listOf(500f, 1500f)) { "Verified-original editor did not restore the proxy trim." }
+                check(export.performClick())
+            }
+            val deadline = SystemClock.uptimeMillis() + 25_000
+            var published = store.store.completed(limit = 100).firstOrNull { it.draft.videoSource == name }
+            while (published == null && SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(100)
+                published = store.store.completed(limit = 100).firstOrNull { it.draft.videoSource == name }
+            }
+            val exportEntry = checkNotNull(published) { "The verified-original editor did not publish an MP4." }
+            check(exportEntry.draft.uri != originalEntry.draft.uri)
+            MediaMetadataRetriever().use { media ->
+                media.setDataSource(context, Uri.parse(exportEntry.draft.uri))
+                check(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) == "640")
+                val duration = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong()
+                check(duration != null && duration in 950L..1050L)
+            }
+            check(store.local.verify(originalEntry) { false }) { "Original checksum changed after export." }
+        } finally {
+            instrument.runOnMainSync {
+                player?.close()
+                editor?.finish()
+                host.finish()
+            }
+            saved.get()?.let(drafts::remove)
+            store.store.completed(limit = 100).filter { it.draft.id == token || it.draft.videoSource == name }.forEach {
+                context.contentResolver.delete(Uri.parse(it.draft.uri), null, null)
             }
         }
     }

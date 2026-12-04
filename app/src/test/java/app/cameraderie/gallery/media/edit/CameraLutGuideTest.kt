@@ -56,6 +56,41 @@ class CameraLutGuideTest {
         assertEquals(0,CameraLutGuide("DJI Osmo Action 6","D-Log M").score("DJI Osmo Action 6 D-Log.cube"))
     }
 
+    @Test fun readsTheAction6EnumWithAdditionalNestedFields() {
+        val colour = byteArrayOf(16, 1, 8, 19, 26, 1, 0)
+        val guide = readAction6(colour)
+        assertEquals("D-Log M", guide.profile)
+        assertEquals("D-Log M detected", guide.profileLabel)
+        assertNotNull(guide.vendorLutPage)
+    }
+
+    @Test fun absentUnknownMalformedAndConflictingEnumsLeaveTheProfileUnknown() {
+        for (colour in listOf(byteArrayOf(), byteArrayOf(8, 0), byteArrayOf(8, 100),
+            byteArrayOf(8, 19, 8, 0), byteArrayOf(8, 19, 18, 2, 0))) {
+            val guide = readAction6(colour)
+            assertNull(guide.profile)
+            assertEquals("Recording profile unknown", guide.profileLabel)
+            assertNull(guide.vendorLutPage)
+        }
+    }
+
+    private fun readAction6(colour: ByteArray): CameraLutGuide {
+        val stream = byteArrayOf(34, colour.size.toByte()) + colour
+        val packet = byteArrayOf(18, stream.size.toByte()) + stream
+        val tables = box("stsd", int(0) + int(1) + box("djmd", byteArrayOf())) +
+            box("stco", int(0) + int(1) + int(8)) +
+            box("stsz", int(0) + int(packet.size) + int(1))
+        val movie = box("moov", box("trak", box("mdia", box("minf", box("stbl", tables)))))
+        return File.createTempFile("action6-metadata", ".mp4").let { clip ->
+            try {
+                clip.writeBytes(box("mdat", packet) + movie)
+                CameraLutGuide.read(clip, "DJI Osmo Action 6")
+            } finally {
+                clip.delete()
+            }
+        }
+    }
+
     private fun int(value:Int)=ByteBuffer.allocate(4).putInt(value).array()
     private fun box(name:String,data:ByteArray)=box(name.toByteArray(),data)
     private fun box(name:ByteArray,data:ByteArray)=int(data.size+8)+name+data

@@ -6,6 +6,14 @@ import java.io.RandomAccessFile
 import java.util.Locale
 
 internal data class CameraLutGuide(val camera: String?, val profile: String?) {
+    val profileLabel: String
+        get() = profile?.let { "$it detected" } ?: "Recording profile unknown"
+
+    val vendorLutPage: String?
+        get() = "https://www.dji.com/osmo-action-6/downloads".takeIf {
+            profile == "D-Log M" && camera?.isAction6() == true
+        }
+
     val recommendation: String
         get() = when {
             profile != null -> "Look for a .cube that converts $profile to Rec.709${camera?.let { " for $it" }.orEmpty()}."
@@ -40,7 +48,7 @@ internal data class CameraLutGuide(val camera: String?, val profile: String?) {
         }
 
         fun read(file: File, importedCamera: String?): CameraLutGuide {
-            val metadata = runCatching { VideoContainerMetadata.read(file) }.getOrNull()
+            val metadata = runCatching { VideoContainerMetadata.read(file, importedCamera) }.getOrNull()
             return CameraLutGuide(metadata?.camera ?: importedCamera?.takeIf { it.isNotBlank() },
                 metadata?.profile)
         }
@@ -53,7 +61,7 @@ internal object VideoContainerMetadata {
     private const val MAX_TEXT = 4096
     private const val MAX_BOXES = 4096
 
-    fun read(file: File): CameraLutGuide = RandomAccessFile(file, "r").use { input ->
+    fun read(file: File, importedCamera: String? = null): CameraLutGuide = RandomAccessFile(file, "r").use { input ->
         val moov = input.boxes(0, input.length()).firstOrNull { it.type == "moov" }
             ?: return CameraLutGuide(null, null)
         val movie = input.boxes(moov.data, moov.end)
@@ -66,6 +74,7 @@ internal object VideoContainerMetadata {
             listOfNotNull(make?.takeUnless { brand -> it.startsWith(brand, ignoreCase = true) }, it).joinToString(" ")
         } ?: tags["©too"]?.takeIf { it.startsWith("DJI Osmo", ignoreCase = true) }
             ?.replace(Regex("(?i)OsmoAction([0-9])"), "Osmo Action $1")
+            ?: importedCamera?.takeIf { it.isNotBlank() }
         val profile = tags.asSequence().filter { (key, _) ->
             key.contains("profile", ignoreCase = true) || key.contains("gamma", ignoreCase = true) ||
                 key.contains("color", ignoreCase = true) || key.contains("colour", ignoreCase = true)
@@ -107,7 +116,7 @@ internal object VideoContainerMetadata {
     }
 
     private fun RandomAccessFile.djiAction6Profile(movie: List<Box>, camera: String?): String? {
-        if (camera?.replace(" ", "")?.contains("OsmoAction6", ignoreCase = true) != true) return null
+        if (camera?.isAction6() != true) return null
         for (track in movie.filter { it.type == "trak" }) {
             val table = child(track, "mdia")?.let { child(it, "minf") }?.let { child(it, "stbl") } ?: continue
             val description = child(table, "stsd") ?: continue
@@ -129,7 +138,7 @@ internal object VideoContainerMetadata {
             // Action 6 CAM meta protobuf: stream description (2), colour settings (4), ColorMode (1).
             val cameraData = CameraMetadataProto(packet).bytes(2) ?: continue
             val colour = CameraMetadataProto(cameraData).bytes(4) ?: continue
-            if (colour.contentEquals(byteArrayOf(8, 19))) return "D-Log M"
+            if (CameraMetadataProto(colour).consistentNumber(1) == 19L) return "D-Log M"
         }
         return null
     }
@@ -165,3 +174,5 @@ internal object VideoContainerMetadata {
             }
     }
 }
+
+private fun String.isAction6() = Regex("(?i)osmo\\s*action\\s*6\\b").containsMatchIn(this)
